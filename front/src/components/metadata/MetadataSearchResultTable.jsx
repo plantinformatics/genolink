@@ -14,6 +14,7 @@ import LoadingComponent from "../LoadingComponent";
 import {
   setCheckedAccessions,
   setCheckedAccessionNames,
+  toggleMetadataExpandedColumn,
 } from "../../redux/passport/passportActions";
 import { genesysApi } from "../../pages/Home";
 import { genolinkInternalApi } from "../../pages/Home";
@@ -78,13 +79,15 @@ const MetadataSearchResultTable = ({ filterCode, hasGenotype, filterBody }) => {
   const selectedColumnIds = useSelector(
     (s) => s.passport.metadataSelectedColumns,
   );
+  const persistedExpandedColumnIds = useSelector(
+    (s) => s.passport.metadataExpandedColumnIds,
+  );
 
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [isPaginating, setIsPaginating] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [selectAll, setSelectAll] = useState(false);
   const [expandedRow, setExpandedRow] = useState(null);
-  const [expandedColumnIds, setExpandedColumnIds] = useState(() => new Set());
   const [remainingPages, setRemainingPages] = useState(
     Math.floor(
       (hasGenotype ? totalPreGenotypedAccessions : totalAccessions) / 500,
@@ -162,6 +165,11 @@ const MetadataSearchResultTable = ({ filterCode, hasGenotype, filterBody }) => {
     const ids = sanitizeSelectedColumns(selectedColumnIds);
     return ids;
   }, [selectedColumnIds]);
+
+  const expandedColumnIds = useMemo(
+    () => new Set(persistedExpandedColumnIds),
+    [persistedExpandedColumnIds],
+  );
 
   const shouldFetchGenesysGenotypeIds = useMemo(() => {
     return (
@@ -554,19 +562,12 @@ const MetadataSearchResultTable = ({ filterCode, hasGenotype, filterBody }) => {
     setExpandedRow((prev) => (prev === index ? null : index));
   }, []);
 
-  const toggleExpandedColumn = useCallback((columnId) => {
-    setExpandedColumnIds((previous) => {
-      const next = new Set(previous);
-
-      if (next.has(columnId)) {
-        next.delete(columnId);
-      } else {
-        next.add(columnId);
-      }
-
-      return next;
-    });
-  }, []);
+  const toggleExpandedColumn = useCallback(
+    (columnId) => {
+      dispatch(toggleMetadataExpandedColumn(columnId));
+    },
+    [dispatch],
+  );
 
   const handleExportPassportData = async (selectedMappings) => {
     try {

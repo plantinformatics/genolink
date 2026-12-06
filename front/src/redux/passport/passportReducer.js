@@ -45,6 +45,7 @@ const initialState = {
   aliasSearchMode: "sw",
   subsets: [],
   metadataSelectedColumns: null,
+  metadataExpandedColumnIds: [],
 };
 
 const rootReducer = (state = initialState, action) => {
@@ -282,6 +283,19 @@ const rootReducer = (state = initialState, action) => {
         ...state,
         metadataSelectedColumns: action.payload,
       };
+    case "TOGGLE_METADATA_EXPANDED_COLUMN": {
+      const expandedColumnIds = state.metadataExpandedColumnIds || [];
+      const isExpanded = expandedColumnIds.includes(action.payload);
+
+      return {
+        ...state,
+        metadataExpandedColumnIds: isExpanded
+          ? expandedColumnIds.filter(
+              (columnId) => columnId !== action.payload,
+            )
+          : [...expandedColumnIds, action.payload],
+      };
+    }
     default:
       return state;
   }

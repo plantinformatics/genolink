@@ -195,3 +195,7 @@ export const setMetadataSelectedColumns = (selectedColumnIds) => ({
   type: "SET_METADATA_SELECTED_COLUMNS",
   payload: selectedColumnIds,
 });
+export const toggleMetadataExpandedColumn = (columnId) => ({
+  type: "TOGGLE_METADATA_EXPANDED_COLUMN",
+  payload: columnId,
+});
