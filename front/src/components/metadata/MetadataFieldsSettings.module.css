@@ -46,7 +46,14 @@
 .actions {
   display: flex;
   gap: 8px;
-  margin: 20px 0px;
+}
+
+.topControls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 20px 0;
 }
 
 .grid {
@@ -54,6 +61,90 @@
   grid-template-columns: 1fr 1fr;
   gap: 8px;
   color: black;
+}
+
+.section {
+  margin-top: 18px;
+}
+
+.sectionTitle {
+  margin: 0 0 6px;
+  color: black;
+  font-size: 1rem;
+}
+
+.helpText {
+  margin: 0 0 10px;
+  color: #555;
+  font-size: 0.9rem;
+}
+
+.selectedList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: black;
+}
+
+.selectedRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 5px 8px;
+  border: 1px solid #d5d5d5;
+  border-radius: 5px;
+  background: #fff;
+}
+
+.selectedRow:hover {
+  border-color: #888;
+  background: #f8f8f8;
+}
+
+.dragging {
+  opacity: 0.5;
+}
+
+.dragHandle {
+  color: #666;
+  cursor: grab;
+  font-size: 1.1rem;
+  letter-spacing: -3px;
+  user-select: none;
+}
+
+.selectedLabel {
+  flex: 1;
+}
+
+.moveButton,
+.removeButton {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 1px solid #c8c8c8;
+  border-radius: 4px;
+  background: #fff;
+  color: #222;
+  cursor: pointer;
+}
+
+.moveButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+}
+
+.removeButton {
+  color: #9b1c1c;
+}
+
+.emptyState {
+  margin: 0;
+  padding: 12px;
+  border: 1px dashed #bbb;
+  color: #666;
+  text-align: center;
 }
 
 .checkboxRow {
@@ -66,5 +157,11 @@
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-  margin-top: 20px;
+}
+
+@media (max-width: 600px) {
+  .topControls {
+    align-items: flex-start;
+    flex-direction: column;
+  }
 }

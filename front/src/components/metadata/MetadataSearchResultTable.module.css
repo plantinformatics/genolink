@@ -66,6 +66,16 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  cursor: grab;
+}
+
+.resizableHeader:active {
+  cursor: grabbing;
+}
+
+.draggingHeader {
+  opacity: 0.55;
+  background: #e7f1f5;
 }
 
 .headerLabel {

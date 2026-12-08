@@ -14,6 +14,7 @@ import LoadingComponent from "../LoadingComponent";
 import {
   setCheckedAccessions,
   setCheckedAccessionNames,
+  setMetadataSelectedColumns,
   toggleMetadataExpandedColumn,
 } from "../../redux/passport/passportActions";
 import { genesysApi } from "../../pages/Home";
@@ -23,7 +24,11 @@ import country2Region from "shared-data/Country2Region.json";
 
 import { batch } from "react-redux";
 import ExportFieldsModal from "./ExportFieldsModal";
-import { METADATA_COLUMNS, sanitizeSelectedColumns } from "./MetadataColumns";
+import {
+  METADATA_COLUMNS,
+  sanitizeSelectedColumns,
+  saveSelectedColumnsToStorage,
+} from "./MetadataColumns";
 import styles from "./MetadataSearchResultTable.module.css";
 import { MdUnfoldLess, MdUnfoldMore } from "react-icons/md";
 
@@ -102,6 +107,7 @@ const MetadataSearchResultTable = ({ filterCode, hasGenotype, filterBody }) => {
 
   const [isPending, startTransition] = useTransition();
   const [columnWidths, setColumnWidths] = useState({});
+  const [draggedHeaderId, setDraggedHeaderId] = useState(null);
   const resizeStateRef = useRef(null);
   const dispatch = useDispatch();
   const checkedAccessions = useSelector(
@@ -170,6 +176,41 @@ const MetadataSearchResultTable = ({ filterCode, hasGenotype, filterBody }) => {
     () => new Set(persistedExpandedColumnIds),
     [persistedExpandedColumnIds],
   );
+
+  const handleHeaderDragStart = (event, id) => {
+    setDraggedHeaderId(id);
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", id);
+  };
+
+  const handleHeaderDrop = (event, targetId) => {
+    event.preventDefault();
+
+    const sourceId =
+      event.dataTransfer.getData("text/plain") || draggedHeaderId;
+
+    if (!sourceId || sourceId === targetId) {
+      setDraggedHeaderId(null);
+      return;
+    }
+
+    const sourceIndex = visibleColumnIds.indexOf(sourceId);
+    if (sourceIndex === -1 || !visibleColumnIds.includes(targetId)) {
+      setDraggedHeaderId(null);
+      return;
+    }
+
+    const targetRect = event.currentTarget.getBoundingClientRect();
+    const dropAfterTarget = event.clientX > targetRect.left + targetRect.width / 2;
+    const next = visibleColumnIds.filter((id) => id !== sourceId);
+    const targetIndex = next.indexOf(targetId);
+    const insertIndex = targetIndex + (dropAfterTarget ? 1 : 0);
+
+    next.splice(insertIndex, 0, sourceId);
+    dispatch(setMetadataSelectedColumns(next));
+    saveSelectedColumnsToStorage(next);
+    setDraggedHeaderId(null);
+  };
 
   const shouldFetchGenesysGenotypeIds = useMemo(() => {
     return (
@@ -640,9 +681,20 @@ const MetadataSearchResultTable = ({ filterCode, hasGenotype, filterBody }) => {
                   <th
                     key={id}
                     scope="col"
+                    draggable
+                    onDragStart={(event) => handleHeaderDragStart(event, id)}
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = "move";
+                    }}
+                    onDrop={(event) => handleHeaderDrop(event, id)}
+                    onDragEnd={() => setDraggedHeaderId(null)}
                     className={`${styles.resizableHeader}${
+                      draggedHeaderId === id ? ` ${styles.draggingHeader}` : ""
+                    }${
                       isColumnExpanded ? ` ${styles.expandedHeader}` : ""
                     }`}
+                    title="Drag this header left or right to reorder"
                   >
                     <span
                       className={styles.headerLabel}
