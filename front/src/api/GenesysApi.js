@@ -1,6 +1,6 @@
 import BaseApi from "./BaseApi";
 import {
-  defaultInstituteCode,
+  defaultInstituteCodes,
   genotypeMappingSource,
 } from "../config/apiConfig";
 import { BASE_PATH } from "../config/basePath";
@@ -211,13 +211,13 @@ class GenesysApi extends BaseApi {
         body = {
           _text: userInput,
           institute: {
-            code: [defaultInstituteCode],
+            code: [...defaultInstituteCodes],
           },
         };
-        dispatch(setInstituteCheckedBoxes([defaultInstituteCode]));
+        dispatch(setInstituteCheckedBoxes([...defaultInstituteCodes]));
         dispatch(
           setActiveFilters([
-            { type: "Institute Code", value: [defaultInstituteCode] },
+            { type: "Institute Code", value: [...defaultInstituteCodes] },
             { type: "Historical Accessions", value: "No" },
           ]),
         );
@@ -325,13 +325,13 @@ class GenesysApi extends BaseApi {
         body = {
           _text: userInput,
           institute: {
-            code: [defaultInstituteCode],
+            code: [...defaultInstituteCodes],
           },
         };
-        dispatch(setInstituteCheckedBoxes([defaultInstituteCode]));
+        dispatch(setInstituteCheckedBoxes([...defaultInstituteCodes]));
         dispatch(
           setActiveFilters([
-            { type: "Institute Code", value: [defaultInstituteCode] },
+            { type: "Institute Code", value: [...defaultInstituteCodes] },
             { type: "Historical Accessions", value: "No" },
           ]),
         );
@@ -771,13 +771,13 @@ class GenesysApi extends BaseApi {
   async resetFilter(
     dispatch,
     hasGenotype = false,
-    instituteCode = null,
+    instituteCodes = null,
   ) {
     try {
       const baseBody = {
         _text: " ",
-        ...(instituteCode
-          ? { institute: { code: [instituteCode] } }
+        ...(instituteCodes?.length
+          ? { institute: { code: [...instituteCodes] } }
           : {}),
       };
       const preparedBody = hasGenotype

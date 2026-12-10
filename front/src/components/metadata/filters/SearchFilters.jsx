@@ -57,7 +57,7 @@ import DateRangeFilter from "./DateRangeFilter";
 import GenotypeExplorer from "../../genotype/GenotypeExplorer";
 import { genesysApi, genolinkInternalApi } from "../../../pages/Home";
 import {
-  defaultInstituteCode,
+  defaultInstituteCodes,
   genotypeFilterDefault,
   genotypeMappingSource,
   searchBackgroundImage,
@@ -262,7 +262,7 @@ const SearchFilters = ({ initialDataReady }) => {
           institute:
             !isInitialMount || instituteCheckedBoxesRef.current.length > 0
               ? { code: instituteCheckedBoxesRef.current }
-              : { code: [defaultInstituteCode] },
+              : { code: [...defaultInstituteCodes] },
           crops:
             cropCheckedBoxesRef.current.length > 0
               ? cropCheckedBoxesRef.current
@@ -327,7 +327,7 @@ const SearchFilters = ({ initialDataReady }) => {
 
         let baseBody = { _text: " " };
         if (!filterMode && !genotypeIdsParam && !preferredAliasesParam) {
-          baseBody.institute = { code: [defaultInstituteCode] };
+          baseBody.institute = { code: [...defaultInstituteCodes] };
         } else if (
           filterMode &&
           (genotypeIdsParam || preferredAliasesParam)
@@ -818,7 +818,7 @@ const SearchFilters = ({ initialDataReady }) => {
     if (resetTrigger) {
       dispatch(
         setInstituteCheckedBoxes(
-          filterMode === "Passport Filter" ? [defaultInstituteCode] : [],
+          filterMode === "Passport Filter" ? [...defaultInstituteCodes] : [],
         ),
       );
       dispatch(setAccessionNumbers([]));
@@ -869,14 +869,14 @@ const SearchFilters = ({ initialDataReady }) => {
       const filterCode = await genesysApi.resetFilter(
         dispatch,
         restoreDefaultGenotype,
-        restoreDefaultInstitute ? defaultInstituteCode : null,
+        restoreDefaultInstitute ? [...defaultInstituteCodes] : null,
       );
       setFilterCode(filterCode);
       const defaultFilters = [];
       if (restoreDefaultInstitute) {
         defaultFilters.push({
           type: "Institute Code",
-          value: [defaultInstituteCode],
+          value: [...defaultInstituteCodes],
         });
         defaultFilters.push({
           type: "Historical Accessions",
@@ -889,7 +889,7 @@ const SearchFilters = ({ initialDataReady }) => {
       dispatch(setActiveFilters(defaultFilters));
       dispatch(
         setInstituteCheckedBoxes(
-          restoreDefaultInstitute ? [defaultInstituteCode] : [],
+          restoreDefaultInstitute ? [...defaultInstituteCodes] : [],
         ),
       );
       dispatch(setHistoricalAccessionsCheckedBoxes(["false"]));
@@ -901,7 +901,7 @@ const SearchFilters = ({ initialDataReady }) => {
       setFilterBody({});
       setHasGenotype(restoreDefaultGenotype);
       instituteCheckedBoxesRef.current = restoreDefaultInstitute
-        ? [defaultInstituteCode]
+        ? [...defaultInstituteCodes]
         : [];
       if (cropCheckedBoxesRef.current.length > 0)
         cropCheckedBoxesRef.current = [];
