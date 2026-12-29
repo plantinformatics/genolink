@@ -8,7 +8,11 @@ const logger = require("../middlewares/logger");
 const {
   findGenotypeIdToAccessionMappings,
 } = require("../utils/mapGenotypeIdToAccessionHandler");
-const country2Region = require("../../shared-data/Country2Region.json");
+const {
+  buildGenotypedRequestBody,
+} = require("../utils/genotypedRequestBody");
+const createInFlightSharer = require("../utils/shareInFlight");
+const findCountryByCode = require("../utils/countryRegionLookup");
 const { Op } = require("sequelize");
 const db = require("../models");
 
@@ -83,15 +87,18 @@ const generateGenesysToken = async () => {
   }
 };
 
-const getToken = async () => {
-  const token = await generateGenesysToken();
+const shareTokenRequest = createInFlightSharer();
 
-  if (!token) {
-    throw new Error("generateGenesysToken returned empty token");
-  }
+const getToken = () =>
+  shareTokenRequest("token", async () => {
+    const token = await generateGenesysToken();
 
-  return token;
-};
+    if (!token) {
+      throw new Error("generateGenesysToken returned empty token");
+    }
+
+    return token;
+  });
 
 const getCachedToken = async () => {
   const now = Date.now();
@@ -244,6 +251,85 @@ async function fetchAllAccessionNumbers(finalbody) {
   }
 }
 
+const expandGenotypeIds = async (body) => {
+  const { genotypeIds } = body;
+
+  if (!Array.isArray(genotypeIds) || genotypeIds.length === 0) {
+    return { body, genotypeMappings: [] };
+  }
+
+  const genotypeMappings = await findGenotypeIdToAccessionMappings(genotypeIds);
+
+  return {
+    body: {
+      ...body,
+      accessionNumbers: [
+        ...(body.accessionNumbers || []),
+        ...new Set(genotypeMappings.map((row) => row.Accession)),
+      ],
+    },
+    genotypeMappings,
+  };
+};
+
+const GENOTYPED_PAGE_SIZE = 10000;
+const GENOTYPED_PAGE_CONCURRENCY = 4;
+
+const fetchGenesysGenotypedAccessions = async (filterBody) => {
+  const { body } = await expandGenotypeIds(filterBody);
+
+  const fetchPage = async (page, filterCode) => {
+    const queryString = buildQueryString({
+      f: filterCode,
+      p: page,
+      l: GENOTYPED_PAGE_SIZE,
+      select: "accessionNumber",
+    });
+    const response = await postToGenesysWithRetry(
+      `${config.genesysServer}/api/v2/acn/query${queryString}`,
+      filterCode ? {} : body,
+    );
+
+    return response.data;
+  };
+  const toAccessions = (data) =>
+    (data.content || []).map((item) => item.accessionNumber);
+
+  const first = await fetchPage(0);
+  const totalPages =
+    first.totalPages ||
+    Math.ceil((first.totalElements || 0) / GENOTYPED_PAGE_SIZE) ||
+    1;
+  const pages = [toAccessions(first)];
+  let nextPage = 1;
+
+  const fetchRemainingPages = async () => {
+    while (nextPage < totalPages) {
+      const page = nextPage;
+      nextPage += 1;
+
+      try {
+        pages[page] = toAccessions(await fetchPage(page, first.filterCode));
+      } catch (error) {
+        nextPage = totalPages; // stop the other workers
+        throw error;
+      }
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: GENOTYPED_PAGE_CONCURRENCY }, fetchRemainingPages),
+  );
+
+  return pages.flat();
+};
+
+// genotyped=1 restricts an ordinary filter body to genotyped accessions.
+const resolveFilterBody = (req) =>
+  req.query.genotyped === "1"
+    ? buildGenotypedRequestBody(req.body || {}, fetchGenesysGenotypedAccessions)
+    : req.body;
+
 router.get("/passportFilter/possibleValues", async (req, res) => {
   const url = `${config.genesysServer}/api/v2/acn/filter`;
 
@@ -312,27 +398,9 @@ router.post("/accession/filters", async (req, res) => {
 
 router.post("/accession/query", async (req, res) => {
   try {
-    let body = req.body || {};
-    const { genotypeIds } = body;
-    let genotypeMappings = [];
-
-    if (Array.isArray(genotypeIds) && genotypeIds.length > 0) {
-      genotypeMappings =
-        await findGenotypeIdToAccessionMappings(genotypeIds);
-
-      body = {
-        ...body,
-        accessionNumbers: [
-          ...(body.accessionNumbers || []),
-          ...new Set(genotypeMappings.map((row) => row.Accession)),
-        ],
-      };
-    } else if (!genotypeIds && body.accessionNumbers) {
-      body = {
-        ...body,
-        accessionNumbers: [...(body.accessionNumbers || [])],
-      };
-    }
+    const { body, genotypeMappings } = await expandGenotypeIds(
+      (await resolveFilterBody(req)) || {},
+    );
 
     const accToGid = new Map();
 
@@ -470,9 +538,7 @@ router.post("/accession/query", async (req, res) => {
           genotypeID: gids.length > 1 ? gids : gids[0] || "",
         };
 
-        const mapping = country2Region.find(
-          (c) => c["country-code"] == row["countryOfOrigin.codeNum"],
-        );
+        const mapping = findCountryByCode(row["countryOfOrigin.codeNum"]);
 
         if (wantsRegion && mapping) {
           base.region = mapping.region || "";
@@ -569,10 +635,10 @@ router.post("/passportQuery", async (req, res) => {
 
 router.post("/overview", async (req, res) => {
   const limit = req.query.l === undefined ? 100000 : Number(req.query.l);
-  const body = req.body;
   const url = `${config.genesysServer}/api/v2/acn/overview?limit=${limit}`;
 
   try {
+    const body = await resolveFilterBody(req);
     const response = await postToGenesysWithRetry(url, body);
     res.send(response.data);
   } catch (error) {
