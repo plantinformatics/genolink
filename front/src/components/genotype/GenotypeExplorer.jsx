@@ -804,28 +804,20 @@ const GenotypeExplorer = () => {
       setIsGenomDataLoading(true);
 
       if (selectedOption === "Gigwa") {
-        // Helper: filter out servers that don’t have this page, then build paired requests
-        const buildAlleleReqs = (buildBody) => {
-          return Object.entries(genolinkGigwaApisRef.current)
-            .map(([server, api], originalIndex) => ({
-              server,
-              api,
-              idx: originalIndex,
-            }))
-            .filter(({ idx }) => {
-              // A first-page request represents a new search and must not be
-              // blocked by page counts from the previous filter criteria.
-              if (page === 1) return true;
+        // Sample names, calls and variants are matched by server position, so
+        // every per-server array keeps one entry per server: null where a
+        // server has no such page or no variants.
+        const gigwaApis = Object.values(genolinkGigwaApisRef.current);
 
-              const pages = pagesPerServer?.[idx];
-              return !(Array.isArray(pages) && page > pages.length);
-            })
-            .map(({ api, idx }) => ({
-              api,
-              idx,
-              promise: api.fetchAlleles(buildBody(idx)),
-            }));
-        };
+        const buildAlleleReqs = (buildBody) =>
+          gigwaApis.map((api, idx) => {
+            // A first-page request represents a new search and must not be
+            // blocked by page counts from the previous filter criteria.
+            const pages = page === 1 ? null : pagesPerServer?.[idx];
+            if (Array.isArray(pages) && page > pages.length) return null;
+
+            return api.fetchAlleles(buildBody(idx));
+          });
 
         let alleleReqs = [];
         if (posStart && posEnd && selectedGroups) {
@@ -932,24 +924,16 @@ const GenotypeExplorer = () => {
         }
 
         // Run allele requests
-        const alleleResponses = await Promise.all(
-          alleleReqs.map((r) => r.promise),
+        const alleleResponses = await Promise.all(alleleReqs);
+
+        const variantResponses = await Promise.all(
+          alleleResponses.map((resp, idx) => {
+            const variantDbIds = resp?.result?.variantDbIds;
+            if (!Array.isArray(variantDbIds) || variantDbIds.length === 0)
+              return null;
+            return gigwaApis[idx].fetchVariants({ variantDbIds });
+          }),
         );
-
-        // Build fetchVariants from the paired (api, idx) metadata; skip empties
-        const fetchVariantRequests = alleleResponses.flatMap((resp, i) => {
-          const variantDbIds = resp?.result?.variantDbIds;
-          if (!Array.isArray(variantDbIds) || variantDbIds.length === 0)
-            return [];
-          const { api, idx } = alleleReqs[i];
-          return [
-            api.fetchVariants({
-              variantDbIds,
-            }),
-          ];
-        });
-
-        const variantResponses = await Promise.all(fetchVariantRequests);
 
         // Refresh pagination for every new search because different filters
         // can produce a different number of variants, including zero.
@@ -1000,7 +984,11 @@ const GenotypeExplorer = () => {
           dispatch(genotypeActions.setPageLengths(updated));
         });
 
-        dispatch(genotypeActions.setGenomData(variantResponses));
+        dispatch(
+          genotypeActions.setGenomData(
+            variantResponses.some(Boolean) ? variantResponses : [],
+          ),
+        );
         dispatch(genotypeActions.setAlleleData(alleleResponses));
       } else if (selectedOption === "Germinate") {
         const Accessions = checkedResults?.map((item) => item.accessionNumber);
