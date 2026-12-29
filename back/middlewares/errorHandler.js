@@ -8,7 +8,12 @@ const errorHandler = (err, req, res, next) => {
       .json({ error: err.response.data.message || "API error occurred." });
   }
 
-  logger.error(`UnknownError: ${err.message}`);
+  // JSON syntax errors quote part of the request body, which can hold a password.
+  logger.error(
+    err.type === "entity.parse.failed"
+      ? "UnknownError: Request body is not valid JSON."
+      : `UnknownError: ${err.message}`,
+  );
   return res
     .status(err.status || 500)
     .json({ error: err.message || "Unknown server error occurred." });
