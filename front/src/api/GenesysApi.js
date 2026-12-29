@@ -783,7 +783,7 @@ class GenesysApi extends BaseApi {
       const preparedBody = hasGenotype
         ? await this.buildGenotypedRequestBody(baseBody)
         : baseBody;
-      const [filtercode, initialData] = await Promise.all([
+      const [, { filterCode }] = await Promise.all([
         this.fetchInitialFilterData(dispatch, " ", true, [], preparedBody),
         this.fetchInitialQueryData(
           dispatch,
@@ -795,7 +795,7 @@ class GenesysApi extends BaseApi {
         ),
       ]);
       dispatch(setResetTrigger(true));
-      return filtercode;
+      return filterCode;
     } catch (error) {
       console.error("Error resetting filter:", error);
       throw error;
