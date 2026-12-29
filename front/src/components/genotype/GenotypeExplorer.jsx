@@ -1,4 +1,11 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { useSelector, useDispatch } from "react-redux";
 import axios from "axios";
 import {
@@ -174,6 +181,12 @@ const GenotypeExplorer = () => {
 
   const sampleSourceData = useSelector(
     (state) => state.genotype.sampleSourceData,
+  );
+
+  const { genotypeRecords } = genesysApi;
+  const genotypeRecordsVersion = useSyncExternalStore(
+    genotypeRecords.subscribe,
+    genotypeRecords.getVersion,
   );
 
   const genolinkGigwaApisRef = useRef({});
@@ -362,54 +375,33 @@ const GenotypeExplorer = () => {
     setAccessMode(updatedAccessMode);
   };
 
-  useEffect(() => {
-    if (checkedResults.length > 0) {
-      const selectedAccessions = checkedResults
-        .map((item) => item.accessionNumber)
-        .filter(Boolean);
+  // Matches Gigwa servers to the ticked accessions. Existing API instances are
+  // kept because a lookup in progress may be signing in with them.
+  const syncGigwaServers = () => {
+    const matchedServers = genesysApi.getServerUrlsForAccessions(
+      checkedResults.map((item) => item.accessionNumber).filter(Boolean),
+    );
 
-      const matchedServers =
-        genesysApi.getServerUrlsForAccessions(selectedAccessions);
-
-      if (
-        JSON.stringify(selectedGigwaServers) !== JSON.stringify(matchedServers)
-      ) {
-        setSelectedGigwaServers(matchedServers);
-      }
-
-      if (matchedServers.length > 0) {
-        const newInstances = {};
-
-        for (const server of matchedServers) {
-          if (
-            genolinkGigwaApisRef.current[server] &&
-            genolinkGigwaApisRef.current[server].gigwaSessionId
-          ) {
-            newInstances[server] = genolinkGigwaApisRef.current[server];
-          } else {
-            newInstances[server] = new GenolinkGigwaApi(server);
-          }
-        }
-
-        if (
-          JSON.stringify(genolinkGigwaApisRef.current) !==
-          JSON.stringify(newInstances)
-        ) {
-          genolinkGigwaApisRef.current = newInstances;
-        }
-      } else if (Object.keys(genolinkGigwaApisRef.current).length !== 0) {
-        genolinkGigwaApisRef.current = {};
-      }
-    } else {
-      if (Object.keys(genolinkGigwaApisRef.current).length !== 0) {
-        genolinkGigwaApisRef.current = {};
-      }
-
-      if (selectedGigwaServers.length !== 0) {
-        setSelectedGigwaServers([]);
-      }
+    if (
+      JSON.stringify(selectedGigwaServers) !== JSON.stringify(matchedServers)
+    ) {
+      setSelectedGigwaServers(matchedServers);
     }
-  }, [checkedResults, selectedGigwaServers]);
+
+    const current = genolinkGigwaApisRef.current;
+    genolinkGigwaApisRef.current = Object.fromEntries(
+      matchedServers.map((server) => [
+        server,
+        current[server] ?? new GenolinkGigwaApi(server),
+      ]),
+    );
+
+    return matchedServers;
+  };
+
+  useEffect(() => {
+    syncGigwaServers();
+  }, [checkedResults, selectedGigwaServers, genotypeRecordsVersion]);
 
   const handleDatasetDetails = useCallback(
     (groupIndex, selectedValue) => {
@@ -528,6 +520,33 @@ const GenotypeExplorer = () => {
         alert("Please select accessions from the passport table.");
         return;
       }
+
+      // The records name each accession's server, so a missing server only
+      // means something once they are loaded.
+      let gigwaServers = selectedGigwaServers;
+      const tickedAccessions = checkedResults
+        .map((item) => item.accessionNumber)
+        .filter(Boolean);
+      if (!tickedAccessions.every((acc) => genotypeRecords.isLoaded(acc))) {
+        setIsLoading(true);
+        try {
+          await genotypeRecords.ensure(tickedAccessions);
+        } catch (error) {
+          console.error("Failed to fetch genotype records:", error);
+          alert("Unable to load genotype records. Please try again.");
+          return;
+        }
+
+        gigwaServers = syncGigwaServers();
+        // Newly found servers may need credentials: show them first.
+        if (
+          REQUIRE_GIGWA_CREDENTIALS &&
+          JSON.stringify(gigwaServers) !== JSON.stringify(selectedGigwaServers)
+        ) {
+          return;
+        }
+      }
+
       if (Object.keys(genolinkGigwaApisRef.current).length === 0) {
         alert("No valid Gigwa servers available.");
         return;
@@ -541,7 +560,7 @@ const GenotypeExplorer = () => {
           return;
         }
 
-        const hasMissingCredentials = selectedGigwaServers.some(
+        const hasMissingCredentials = gigwaServers.some(
           (server, index) => {
             return (
               accessMode[index] === "private" &&
@@ -558,7 +577,7 @@ const GenotypeExplorer = () => {
         }
 
         if (isGenomeSearchSubmit) {
-          const missingDatasetSelection = selectedGigwaServers.some(
+          const missingDatasetSelection = gigwaServers.some(
             (_, index) => {
               return (
                 !datasets[index] ||
@@ -577,7 +596,7 @@ const GenotypeExplorer = () => {
         if (!isGenomeSearchSubmit) {
           setIsLoading(true);
           const authResults = await Promise.all(
-            selectedGigwaServers.map(async (server, index) => {
+            gigwaServers.map(async (server, index) => {
               const username =
                 accessMode[index] === "private" ? usernames[index] : "";
               const password =
@@ -785,28 +804,20 @@ const GenotypeExplorer = () => {
       setIsGenomDataLoading(true);
 
       if (selectedOption === "Gigwa") {
-        // Helper: filter out servers that don’t have this page, then build paired requests
-        const buildAlleleReqs = (buildBody) => {
-          return Object.entries(genolinkGigwaApisRef.current)
-            .map(([server, api], originalIndex) => ({
-              server,
-              api,
-              idx: originalIndex,
-            }))
-            .filter(({ idx }) => {
-              // A first-page request represents a new search and must not be
-              // blocked by page counts from the previous filter criteria.
-              if (page === 1) return true;
+        // Sample names, calls and variants are matched by server position, so
+        // every per-server array keeps one entry per server: null where a
+        // server has no such page or no variants.
+        const gigwaApis = Object.values(genolinkGigwaApisRef.current);
 
-              const pages = pagesPerServer?.[idx];
-              return !(Array.isArray(pages) && page > pages.length);
-            })
-            .map(({ api, idx }) => ({
-              api,
-              idx,
-              promise: api.fetchAlleles(buildBody(idx)),
-            }));
-        };
+        const buildAlleleReqs = (buildBody) =>
+          gigwaApis.map((api, idx) => {
+            // A first-page request represents a new search and must not be
+            // blocked by page counts from the previous filter criteria.
+            const pages = page === 1 ? null : pagesPerServer?.[idx];
+            if (Array.isArray(pages) && page > pages.length) return null;
+
+            return api.fetchAlleles(buildBody(idx));
+          });
 
         let alleleReqs = [];
         if (posStart && posEnd && selectedGroups) {
@@ -913,24 +924,16 @@ const GenotypeExplorer = () => {
         }
 
         // Run allele requests
-        const alleleResponses = await Promise.all(
-          alleleReqs.map((r) => r.promise),
+        const alleleResponses = await Promise.all(alleleReqs);
+
+        const variantResponses = await Promise.all(
+          alleleResponses.map((resp, idx) => {
+            const variantDbIds = resp?.result?.variantDbIds;
+            if (!Array.isArray(variantDbIds) || variantDbIds.length === 0)
+              return null;
+            return gigwaApis[idx].fetchVariants({ variantDbIds });
+          }),
         );
-
-        // Build fetchVariants from the paired (api, idx) metadata; skip empties
-        const fetchVariantRequests = alleleResponses.flatMap((resp, i) => {
-          const variantDbIds = resp?.result?.variantDbIds;
-          if (!Array.isArray(variantDbIds) || variantDbIds.length === 0)
-            return [];
-          const { api, idx } = alleleReqs[i];
-          return [
-            api.fetchVariants({
-              variantDbIds,
-            }),
-          ];
-        });
-
-        const variantResponses = await Promise.all(fetchVariantRequests);
 
         // Refresh pagination for every new search because different filters
         // can produce a different number of variants, including zero.
@@ -981,7 +984,11 @@ const GenotypeExplorer = () => {
           dispatch(genotypeActions.setPageLengths(updated));
         });
 
-        dispatch(genotypeActions.setGenomData(variantResponses));
+        dispatch(
+          genotypeActions.setGenomData(
+            variantResponses.some(Boolean) ? variantResponses : [],
+          ),
+        );
         dispatch(genotypeActions.setAlleleData(alleleResponses));
       } else if (selectedOption === "Germinate") {
         const Accessions = checkedResults?.map((item) => item.accessionNumber);

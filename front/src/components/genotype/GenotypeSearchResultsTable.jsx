@@ -14,6 +14,7 @@ const GenotypeSearchResultsTable = ({ variantPageSize }) => {
   );
   const platform = useSelector((state) => state.genotype.selectedOption);
   const pageLengths = useSelector((state) => state.genotype.pageLengths);
+  const pagesPerServer = useSelector((state) => state.genotype.pagesPerServer);
 
   const [samples, setSamples] = useState([]);
 
@@ -66,11 +67,9 @@ const GenotypeSearchResultsTable = ({ variantPageSize }) => {
   let totalPages = 1;
   if (platform === "Gigwa" && alleles?.length > 0 && data?.length > 0) {
     totalPages = Math.max(
-      ...alleles.map((server) =>
-        Math.ceil(
-          (server?.result?.pagination?.[0]?.totalCount || 0) / itemsPerPage,
-        ),
-      ),
+      // Counted on the first page for every server, so paging past a server's
+      // last page does not change it.
+      ...pagesPerServer.map((pages) => pages.length),
     );
   } else if (platform === "Germinate" && data?.length > 0) {
     totalPages = Math.ceil(

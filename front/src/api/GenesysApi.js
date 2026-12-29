@@ -7,6 +7,8 @@ import { BASE_PATH } from "../config/basePath";
 import { genolinkInternalApi } from "../pages/Home";
 import country2Region from "shared-data/Country2Region.json";
 import { normaliseGigwaBaseUrl } from "../utils/gigwaServerUrl";
+import { PASSPORT_PAGE_SIZE } from "../config/paging";
+import GenotypeRecordStore from "./GenotypeRecordStore";
 
 import {
   setInstituteCheckedBoxes,
@@ -35,29 +37,18 @@ import { germplasmStorageMapping } from "../components/metadata/filters/MultiSel
 
 const GENESYS_API_BASE = `${BASE_PATH}/api/genesys`;
 
+// Asks the server to restrict the result to genotyped accessions. Pages after
+// the first use the returned filterCode and do not repeat it.
+const genotypedParam = (hasGenotype) => (hasGenotype ? "&genotyped=1" : "");
+
 class GenesysApi extends BaseApi {
   constructor() {
     super();
-    this.genotypedAccessions = [];
-    this.genotypedSamples = [];
-    this.genotypeStatus = [];
-    this.serverUrls = [];
-    this.serverUrlSet = new Set();
     this.accessionServerUrlMap = new Map();
-  }
-
-  setGenotypeStatus(genotypeStatus = []) {
-    this.genotypeStatus = Array.isArray(genotypeStatus) ? genotypeStatus : [];
-
-    this.addServerUrlsFromRows(this.genotypeStatus);
-  }
-
-  getGenotypeStatus() {
-    return this.genotypeStatus;
-  }
-
-  getServerUrls() {
-    return this.serverUrls;
+    this.genotypeRecords = new GenotypeRecordStore(
+      (accessions) => genolinkInternalApi.fetchGenotypeRecords(accessions),
+      (rows) => this.addServerUrlsFromRows(rows),
+    );
   }
 
   getServerUrlsForAccessions(accessions = []) {
@@ -79,30 +70,6 @@ class GenesysApi extends BaseApi {
     });
 
     return Array.from(selectedServerUrls);
-  }
-
-  setGenotypedAccessions(genotypedAccessions) {
-    this.genotypedAccessions = genotypedAccessions;
-  }
-
-  getGenotypedAccessions() {
-    return this.genotypedAccessions;
-  }
-
-  setGenotypedSamples(genotypedSamples) {
-    this.genotypedSamples = genotypedSamples;
-  }
-
-  setServerUrls(rows = []) {
-    this.serverUrlSet = new Set();
-    this.serverUrls = [];
-    this.accessionServerUrlMap = new Map();
-
-    this.addServerUrlsFromRows(rows);
-  }
-
-  getGenotypedSamples() {
-    return this.genotypedSamples;
   }
 
   async getDonorInstituteFullName(donorList) {
@@ -189,6 +156,7 @@ class GenesysApi extends BaseApi {
     });
 
     this.addServerUrlsFromRows(genotypeInfo?.Samples);
+    this.genotypeRecords.notify();
 
     return genotypeInfo;
   }
@@ -199,6 +167,7 @@ class GenesysApi extends BaseApi {
     isReset = false,
     accessionNumbers = [],
     preparedBody = null,
+    hasGenotype = false,
   ) {
     try {
       const urlParams = new URLSearchParams(window.location.search);
@@ -262,7 +231,8 @@ class GenesysApi extends BaseApi {
       }
 
       const limit = 100;
-      const endpoint = `${GENESYS_API_BASE}/overview?l=${limit}`;
+      const endpoint =
+        `${GENESYS_API_BASE}/overview?l=${limit}` + genotypedParam(hasGenotype);
       const searchData = await this.post(endpoint, body);
 
       const codes = this.extractSuggestions(searchData, "institute.code");
@@ -313,6 +283,7 @@ class GenesysApi extends BaseApi {
     accessionNumbers = [],
     selectedColumnIds = null,
     preparedBody = null,
+    hasGenotype = false,
   ) {
     try {
       const urlParams = new URLSearchParams(window.location.search);
@@ -375,11 +346,11 @@ class GenesysApi extends BaseApi {
         body = preparedBody;
       }
 
-      const pageSize = 500;
       const select = buildGenesysSelect(selectedColumnIds);
       const endpoint =
         `${GENESYS_API_BASE}/accession/query` +
-        `?p=0&l=${pageSize}&select=${encodeURIComponent(select)}`;
+        `?p=0&l=${PASSPORT_PAGE_SIZE}&select=${encodeURIComponent(select)}` +
+        genotypedParam(hasGenotype);
       const searchData = await this.post(endpoint, body);
 
       dispatch(setSearchResults(searchData.content));
@@ -404,15 +375,11 @@ class GenesysApi extends BaseApi {
       return;
     }
 
-    this.serverUrlSet.add(normalisedServerUrl);
-
     if (!this.accessionServerUrlMap.has(accessionKey)) {
       this.accessionServerUrlMap.set(accessionKey, new Set());
     }
 
     this.accessionServerUrlMap.get(accessionKey).add(normalisedServerUrl);
-
-    this.serverUrls = Array.from(this.serverUrlSet);
   }
 
   addServerUrlsFromRows(rows = []) {
@@ -432,8 +399,6 @@ class GenesysApi extends BaseApi {
 
       this.addAccessionServerUrl(accession, serverUrl);
     });
-
-    this.serverUrls = Array.from(this.serverUrlSet);
   }
 
   normaliseAccessionNumber(accession) {
@@ -460,138 +425,6 @@ class GenesysApi extends BaseApi {
     });
   }
 
-  getInternalGenotypedAccessionsForRequest(requestBody = {}) {
-    const internalGenotypedAccessions = Array.isArray(this.genotypedAccessions)
-      ? this.genotypedAccessions
-      : [];
-
-    const internalMap = new Map();
-    this.addUniqueAccessions(internalMap, internalGenotypedAccessions);
-
-    const requestedAccessions = Array.isArray(requestBody.accessionNumbers)
-      ? requestBody.accessionNumbers
-      : [];
-
-    if (requestedAccessions.length > 0) {
-      return requestedAccessions
-        .map((accession) =>
-          String(accession || "")
-            .replace(/"/g, "")
-            .trim(),
-        )
-        .filter((accession) =>
-          internalMap.has(this.normaliseAccessionNumber(accession)),
-        );
-    }
-
-    return Array.from(internalMap.values());
-  }
-
-  async fetchAllGenesysGenotypedAccessions(filterData = {}) {
-    const pageSize = 10000;
-    const select = "accessionNumber";
-
-    const requestBody = JSON.parse(JSON.stringify(filterData || {}));
-    requestBody.genotyped = true;
-
-    const firstEndpoint =
-      `${GENESYS_API_BASE}/accession/query` +
-      `?p=0&l=${pageSize}&select=${encodeURIComponent(select)}`;
-
-    const firstResponse = await this.post(firstEndpoint, requestBody);
-
-    const accessionMap = new Map();
-
-    this.addUniqueAccessions(
-      accessionMap,
-      (firstResponse.content || []).map((item) => item.accessionNumber),
-    );
-
-    const totalPages =
-      firstResponse.totalPages ||
-      Math.ceil((firstResponse.totalElements || 0) / pageSize) ||
-      1;
-
-    const filterCode = firstResponse.filterCode;
-
-    for (let page = 1; page < totalPages; page++) {
-      const endpoint = filterCode
-        ? `${GENESYS_API_BASE}/accession/query?f=${filterCode}&p=${page}&l=${pageSize}&select=${encodeURIComponent(select)}`
-        : `${GENESYS_API_BASE}/accession/query?p=${page}&l=${pageSize}&select=${encodeURIComponent(select)}`;
-
-      const response = await this.post(endpoint, filterCode ? {} : requestBody);
-
-      this.addUniqueAccessions(
-        accessionMap,
-        (response.content || []).map((item) => item.accessionNumber),
-      );
-    }
-
-    return Array.from(accessionMap.values());
-  }
-
-  async buildGenotypedRequestBody(filterData = {}) {
-    const requestBody = JSON.parse(JSON.stringify(filterData || {}));
-
-    const internalGenotypedAccessions =
-      this.getInternalGenotypedAccessionsForRequest(requestBody);
-
-    if (genotypeMappingSource === "internal") {
-      requestBody.accessionNumbers =
-        internalGenotypedAccessions.length > 0
-          ? internalGenotypedAccessions
-          : ["__INVALID__"];
-
-      delete requestBody.genotyped;
-
-      return requestBody;
-    }
-
-    if (genotypeMappingSource === "genesys") {
-      requestBody.genotyped = true;
-      delete requestBody.accessionNumbers;
-
-      return requestBody;
-    }
-
-    if (
-      genotypeMappingSource === "hybrid_internal_first" ||
-      genotypeMappingSource === "hybrid_genesys_first"
-    ) {
-      if (internalGenotypedAccessions.length === 0) {
-        requestBody.genotyped = true;
-        delete requestBody.accessionNumbers;
-
-        return requestBody;
-      }
-
-      const genesysGenotypedAccessions =
-        await this.fetchAllGenesysGenotypedAccessions(requestBody);
-
-      const mergedAccessionsMap = new Map();
-
-      this.addUniqueAccessions(
-        mergedAccessionsMap,
-        internalGenotypedAccessions,
-      );
-      this.addUniqueAccessions(mergedAccessionsMap, genesysGenotypedAccessions);
-
-      const mergedAccessions = Array.from(mergedAccessionsMap.values());
-
-      requestBody.accessionNumbers =
-        mergedAccessions.length > 0 ? mergedAccessions : ["__INVALID__"];
-
-      delete requestBody.genotyped;
-
-      return requestBody;
-    }
-
-    requestBody.genotyped = true;
-    delete requestBody.accessionNumbers;
-
-    return requestBody;
-  }
-
   async applyFilter(
     filterData,
     dispatch,
@@ -599,20 +432,19 @@ class GenesysApi extends BaseApi {
     selectedColumnIds = null,
   ) {
     try {
-      const pageSize = 500;
       const select = buildGenesysSelect(selectedColumnIds);
       const endpointQuery =
         `${GENESYS_API_BASE}/accession/query` +
-        `?p=0&l=${pageSize}&select=${encodeURIComponent(select)}`;
+        `?p=0&l=${PASSPORT_PAGE_SIZE}&select=${encodeURIComponent(select)}` +
+        genotypedParam(hasGenotype);
       const limit = 100;
-      const endpointOverview = `${GENESYS_API_BASE}/overview?l=${limit}`;
+      const endpointOverview =
+        `${GENESYS_API_BASE}/overview?l=${limit}` + genotypedParam(hasGenotype);
 
       if (hasGenotype) {
-        const requestBody = await this.buildGenotypedRequestBody(filterData);
-
         const [queryData, filterDataResponse] = await Promise.all([
-          this.post(endpointQuery, requestBody),
-          this.post(endpointOverview, requestBody),
+          this.post(endpointQuery, filterData),
+          this.post(endpointOverview, filterData),
         ]);
 
         dispatch(setSearchResults(queryData.content));
@@ -780,22 +612,20 @@ class GenesysApi extends BaseApi {
           ? { institute: { code: [...instituteCodes] } }
           : {}),
       };
-      const preparedBody = hasGenotype
-        ? await this.buildGenotypedRequestBody(baseBody)
-        : baseBody;
-      const [filtercode, initialData] = await Promise.all([
-        this.fetchInitialFilterData(dispatch, " ", true, [], preparedBody),
+      const [, { filterCode }] = await Promise.all([
+        this.fetchInitialFilterData(dispatch, " ", true, [], baseBody, hasGenotype),
         this.fetchInitialQueryData(
           dispatch,
           " ",
           true,
           [],
           null,
-          preparedBody,
+          baseBody,
+          hasGenotype,
         ),
       ]);
       dispatch(setResetTrigger(true));
-      return filtercode;
+      return filterCode;
     } catch (error) {
       console.error("Error resetting filter:", error);
       throw error;
@@ -818,7 +648,6 @@ class GenesysApi extends BaseApi {
   async fetchMoreResults({
     filterCode,
     passportCurrentPage,
-    pageSize,
     dispatch,
     searchResults,
     selectedColumnIds = null,
@@ -829,15 +658,19 @@ class GenesysApi extends BaseApi {
       const endpoint = filterCode
         ? `${GENESYS_API_BASE}/accession/query?f=${filterCode}&p=${
             passportCurrentPage + 1
-          }&l=${pageSize}&select=${encodeURIComponent(select)}`
+          }&l=${PASSPORT_PAGE_SIZE}&select=${encodeURIComponent(select)}`
         : `${GENESYS_API_BASE}/accession/query?p=${
             passportCurrentPage + 1
-          }&l=${pageSize}&select=${encodeURIComponent(select)}`;
+          }&l=${PASSPORT_PAGE_SIZE}&select=${encodeURIComponent(select)}`;
 
       const response = await this.post(endpoint, {});
-      dispatch(setSearchResults([...searchResults, ...response.content]));
+      dispatch((thunkDispatch, getState) => {
+        // A new search may have replaced the rows this page belongs to.
+        if (getState().passport.searchResults !== searchResults) return;
 
-      dispatch(setPassportCurrentPage(passportCurrentPage + 1));
+        thunkDispatch(setSearchResults([...searchResults, ...response.content]));
+        thunkDispatch(setPassportCurrentPage(passportCurrentPage + 1));
+      });
     } catch (error) {
       console.error("Error fetching more data:", error);
       throw error;
@@ -913,15 +746,12 @@ class GenesysApi extends BaseApi {
 
       const firstGenesysEndpoint =
         `${GENESYS_API_BASE}/accession/query` +
-        `?p=0&l=${pageSize}&select=${encodeURIComponent(select)}`;
-
-      const requestBody = hasGenotype
-        ? await this.buildGenotypedRequestBody(filterData)
-        : filterData;
+        `?p=0&l=${pageSize}&select=${encodeURIComponent(select)}` +
+        genotypedParam(hasGenotype);
 
       const firstGenesysResult = await this.post(
         firstGenesysEndpoint,
-        requestBody,
+        filterData,
       );
 
       let allResults = firstGenesysResult.content || [];
@@ -938,12 +768,13 @@ class GenesysApi extends BaseApi {
       for (let genesysPage = 1; genesysPage < totalPages; genesysPage++) {
         const endpoint =
           `${GENESYS_API_BASE}/accession/query` +
-          `?f=${filterCode}&p=${genesysPage}&l=${pageSize}&select=${encodeURIComponent(select)}`;
+          `?${filterCode ? `f=${filterCode}&` : ""}p=${genesysPage}&l=${pageSize}&select=${encodeURIComponent(select)}` +
+          genotypedParam(hasGenotype && !filterCode);
 
         genesysRequests.push(async () => {
           const response = await this.post(
             endpoint,
-            filterCode ? {} : requestBody,
+            filterCode ? {} : filterData,
           );
           return response;
         });
@@ -972,6 +803,17 @@ class GenesysApi extends BaseApi {
         const shouldExportGenotypeId = Object.values(selectedMappings).some(
           (mapping) => mapping.apiParam === "GenotypeID",
         );
+
+        const shouldExportStatus = Object.values(selectedMappings).some(
+          (mapping) => mapping.apiParam === "status",
+        );
+
+        if (
+          shouldExportStatus ||
+          (shouldExportGenotypeId && genotypeMappingSource !== "genesys")
+        ) {
+          await this.genotypeRecords.ensure(accessionIds);
+        }
 
         if (shouldDownloadDatasetDoi) {
           datasetInfoMapping =
@@ -1018,6 +860,7 @@ class GenesysApi extends BaseApi {
       }
     } catch (error) {
       console.error("Error downloading filtered data:", error);
+      throw error;
     }
   }
 
@@ -1031,45 +874,20 @@ class GenesysApi extends BaseApi {
     const header = Object.keys(selectedMappings)
       .map((field) => selectedMappings[field].tsvHeader)
       .join("\t");
-    const internalGenotypeIdsByAccession = {};
-
-    const internalAccessions = Array.isArray(this.genotypedAccessions)
-      ? this.genotypedAccessions
-      : [];
-
-    const internalSamples = Array.isArray(this.genotypedSamples)
-      ? this.genotypedSamples
-      : [];
-
-    internalAccessions.forEach((accession, index) => {
-      const genotypeId = String(internalSamples[index] ?? "").trim();
-
-      if (!accession || !genotypeId) {
-        return;
-      }
-
-      const currentIds = internalGenotypeIdsByAccession[accession] || [];
-
-      if (!currentIds.includes(genotypeId)) {
-        internalGenotypeIdsByAccession[accession] = [...currentIds, genotypeId];
-      }
-    });
     const rows = data.map((item) => {
       return Object.keys(selectedMappings)
         .map((field) => {
           const fieldPath = selectedMappings[field].apiParam;
           if (fieldPath === "status") {
             return (
-              this.genotypeStatus?.find?.(
-                (r) => r.Accession === item.accessionNumber,
-              )?.Status ??
+              this.genotypeRecords.getRows(item.accessionNumber)[0]?.Status ??
               (item.accessionNumber.startsWith("AGG") ? "TBC" : "N/A")
             );
           }
 
           if (fieldPath === "GenotypeID") {
             const internalGenotypeIds =
-              internalGenotypeIdsByAccession[item.accessionNumber] || [];
+              this.genotypeRecords.getGenotypeIds(item.accessionNumber);
 
             const genesysGenotypeIds =
               genesysGenotypeIdMap[item.accessionNumber] || [];
