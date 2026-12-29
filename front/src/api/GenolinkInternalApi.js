@@ -16,16 +16,12 @@ class GenolinkInternalApi extends BaseApi {
   //   }
   // }
 
-  async getAllGenotypeStatus() {
-    try {
-      const response = await this.get(
-        `${BASE_PATH}/api/internalApi/getGenotypeStatus`,
-      );
-      return response;
-    } catch (error) {
-      console.error("Error fetching all accessions:", error);
-      throw error;
-    }
+  async fetchGenotypeRecords(accessions) {
+    const { rows } = await this.post(
+      `${BASE_PATH}/api/internalApi/genotype-records`,
+      { accessions },
+    );
+    return Array.isArray(rows) ? rows : [];
   }
 
   async genotypeIdMapping(genotypeIds) {

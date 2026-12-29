@@ -20,7 +20,6 @@ test("Reset returns the filterCode of the reset query, so More Results stays fil
   await genesysApi.fetchMoreResults({
     filterCode,
     passportCurrentPage: 0,
-    pageSize: 500,
     dispatch: jest.fn(),
     searchResults: [],
   });
