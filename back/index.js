@@ -6,8 +6,13 @@ const cors = require("cors");
 const dbInit = require("./models/dbInit");
 const routes = require("./routes");
 const appConfig = require("./config/appConfig");
+const compressResponses = require("./middlewares/compressResponses");
 const trackRequests = require("./middlewares/trackRequests");
 const errorHandler = require("./middlewares/errorHandler");
+const {
+  REVALIDATE,
+  setFrontendCacheHeaders,
+} = require("./utils/frontendCacheHeaders");
 const path = require("path");
 
 const rawBase = process.env.BASE_PATH || "";
@@ -15,6 +20,7 @@ const BASE_PATH = rawBase.replace(/\/+$/, "");
 const distPath = path.join(__dirname, "dist");
 
 app.use(cors());
+app.use(compressResponses);
 app.use(express.json({ limit: appConfig.jsonBodyLimit }));
 app.use(trackRequests);
 
@@ -36,17 +42,20 @@ app.use(
   BASE_PATH || "/",
   express.static(distPath, {
     index: false,
+    setHeaders: setFrontendCacheHeaders(distPath),
   }),
 );
 
-app.get(BASE_PATH || "/", (_req, res) => {
-  res.sendFile(path.join(distPath, "index.html"));
-});
+const sendIndexHtml = (_req, res) => {
+  res.sendFile(path.join(distPath, "index.html"), {
+    headers: { "Cache-Control": REVALIDATE },
+  });
+};
+
+app.get(BASE_PATH || "/", sendIndexHtml);
 
 if (BASE_PATH) {
-  app.get(`${BASE_PATH}/`, (_req, res) => {
-    res.sendFile(path.join(distPath, "index.html"));
-  });
+  app.get(`${BASE_PATH}/`, sendIndexHtml);
 }
 
 app.use((req, res) => {
