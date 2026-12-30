@@ -14,7 +14,7 @@ const generateGerminateToken = async (req) => {
 
     if (response.data && response.data.token) {
       const token = response.data.token;
-      logger.info(`Token generated successfully: ${token}`);
+      logger.info("Germinate token generated successfully.");
       return token;
     } else {
       logger.error("Token not found in response");

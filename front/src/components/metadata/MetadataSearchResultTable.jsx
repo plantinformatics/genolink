@@ -5,6 +5,7 @@ import {
   useCallback,
   useTransition,
   useRef,
+  useSyncExternalStore,
 } from "react";
 
 import "../../tableStyles.css";
@@ -20,6 +21,7 @@ import {
 import { genesysApi } from "../../pages/Home";
 import { genolinkInternalApi } from "../../pages/Home";
 import { genotypeMappingSource } from "../../config/apiConfig";
+import { countRemainingPages } from "../../config/paging";
 import country2Region from "shared-data/Country2Region.json";
 
 import { batch } from "react-redux";
@@ -74,9 +76,6 @@ const MetadataSearchResultTable = ({ filterCode, hasGenotype, filterBody }) => {
   const totalAccessions = useSelector(
     (state) => state.passport.totalAccessions,
   );
-  const totalPreGenotypedAccessions = useSelector(
-    (state) => state.passport.totalPreGenotypedAccessions,
-  );
   const passportCurrentPage = useSelector(
     (state) => state.passport.passportCurrentPage,
   );
@@ -93,11 +92,6 @@ const MetadataSearchResultTable = ({ filterCode, hasGenotype, filterBody }) => {
   const [isDownloading, setIsDownloading] = useState(false);
   const [selectAll, setSelectAll] = useState(false);
   const [expandedRow, setExpandedRow] = useState(null);
-  const [remainingPages, setRemainingPages] = useState(
-    Math.floor(
-      (hasGenotype ? totalPreGenotypedAccessions : totalAccessions) / 500,
-    ),
-  );
   const [datasetInfoByAccession, setDatasetInfoByAccession] = useState({});
   const [preferredAliasByAccession, setPreferredAliasByAccession] = useState(
     {},
@@ -117,44 +111,22 @@ const MetadataSearchResultTable = ({ filterCode, hasGenotype, filterBody }) => {
     (state) => state.passport.checkedAccessionNames,
   );
 
-  const statusByAcc = useMemo(() => {
-    const arr = Array.isArray(genesysApi.genotypeStatus)
-      ? genesysApi.genotypeStatus
-      : [];
-    const m = new Map();
-    for (const r of arr) m.set(r.Accession, r.Status);
-    return m;
-  }, [genesysApi.genotypeStatus]);
+  const remainingPages = countRemainingPages(
+    totalAccessions,
+    passportCurrentPage,
+  );
 
-  const internalGenotypeIdsByAcc = useMemo(() => {
-    const accessions = Array.isArray(genesysApi.genotypedAccessions)
-      ? genesysApi.genotypedAccessions
-      : [];
+  const { genotypeRecords } = genesysApi;
+  // Re-render when records for the rows on screen arrive.
+  useSyncExternalStore(genotypeRecords.subscribe, genotypeRecords.getVersion);
 
-    const samples = Array.isArray(genesysApi.genotypedSamples)
-      ? genesysApi.genotypedSamples
-      : [];
-
-    const map = new Map();
-
-    accessions.forEach((accession, index) => {
-      const genotypeId = samples[index];
-
-      if (!accession || !genotypeId) {
-        return;
-      }
-
-      const currentIds = map.get(accession) || [];
-
-      if (!currentIds.includes(genotypeId)) {
-        currentIds.push(genotypeId);
-      }
-
-      map.set(accession, currentIds);
-    });
-
-    return map;
-  }, [genesysApi.genotypedAccessions, genesysApi.genotypedSamples]);
+  useEffect(() => {
+    genotypeRecords
+      .ensure((searchResults || []).map((item) => item.accessionNumber))
+      .catch((error) =>
+        console.error("Failed to fetch genotype records:", error),
+      );
+  }, [genotypeRecords, searchResults]);
 
   const countryByCode = useMemo(() => {
     const m = new Map();
@@ -585,13 +557,11 @@ const MetadataSearchResultTable = ({ filterCode, hasGenotype, filterBody }) => {
       await genesysApi.fetchMoreResults({
         filterCode,
         passportCurrentPage,
-        pageSize: 500,
         dispatch,
         searchResults,
         selectedColumnIds: visibleColumnIds,
       });
 
-      setRemainingPages((prev) => Math.max(prev - 1, 0));
     } catch (error) {
       console.error("Error fetching more results:", error);
     } finally {
@@ -748,8 +718,9 @@ const MetadataSearchResultTable = ({ filterCode, hasGenotype, filterBody }) => {
                   acc,
                 );
 
-              const internalGenotypeIds =
-                internalGenotypeIdsByAcc.get(acc) || [];
+              const genotypeRecordsLoading = genotypeRecords.isPending(acc);
+
+              const internalGenotypeIds = genotypeRecords.getGenotypeIds(acc);
 
               const genesysGenotypeIds =
                 genesysGenotypeIdsByAccession[acc] || [];
@@ -760,15 +731,16 @@ const MetadataSearchResultTable = ({ filterCode, hasGenotype, filterBody }) => {
               );
 
               const genotypeID =
-                genesysGenotypeLoading
+                genesysGenotypeLoading ||
+                (genotypeRecordsLoading && genotypeMappingSource !== "genesys")
                   ? "Loading..."
                   : combinedGenotypeIds.length > 0
                   ? combinedGenotypeIds.join(", ")
                   : "N/A";
 
               const status =
-                statusByAcc.get(acc) ??
-                (genesysGenotypeLoading
+                genotypeRecords.getRows(acc).at(-1)?.Status ??
+                (genesysGenotypeLoading || genotypeRecordsLoading
                   ? "Loading..."
                   : genesysGenotypeIds.length > 0
                   ? "Completed"

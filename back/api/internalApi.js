@@ -91,6 +91,47 @@ router.get("/getGenotypeStatus", async (req, res) => {
   }
 });
 
+const MAX_GENOTYPE_RECORD_ACCESSIONS = 10000;
+
+router.post("/genotype-records", async (req, res) => {
+  try {
+    const { accessions } = req.body ?? {};
+
+    if (!Array.isArray(accessions) || accessions.length === 0) {
+      return res.status(400).json({
+        message: "Body must include a non-empty 'accessions' array.",
+      });
+    }
+
+    if (accessions.length > MAX_GENOTYPE_RECORD_ACCESSIONS) {
+      return res.status(400).json({
+        message: `No more than ${MAX_GENOTYPE_RECORD_ACCESSIONS} accessions are allowed per request.`,
+      });
+    }
+
+    if (!accessions.every((x) => typeof x === "string" && x.trim())) {
+      return res.status(400).json({
+        message: "Every accession must be a non-empty string.",
+      });
+    }
+
+    // One query, not chunks: the column collation may ignore case, so two
+    // spellings of an accession in separate chunks would return its rows twice.
+    const rows = await db.SampleAccession.findAll({
+      attributes: ["Accession", "Sample", "Status", "ServerUrl"],
+      where: {
+        Accession: { [Op.in]: [...new Set(accessions.map((x) => x.trim()))] },
+      },
+      raw: true,
+    });
+
+    res.status(200).json({ rows });
+  } catch (error) {
+    logger.error("Error fetching genotype records:", error);
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
 router.post("/getGenotypeStatusByAccessions", async (req, res) => {
   try {
     const { accessions } = req.body ?? {};

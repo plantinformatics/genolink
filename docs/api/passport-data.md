@@ -54,3 +54,50 @@ This API endpoint allows users to retrieve passport data from Genesys using eith
   "genotypeIds": ["AGG240WHEA2-B00003-1-09"]
 }
 ```
+
+---
+
+## Restricting Results to Genotyped Accessions
+
+Add the query parameter `genotyped=1` to return only accessions that have genotype data:
+
+`POST /api/genesys/accession/query?genotyped=1`
+
+Send the ordinary filter in the body. The server decides which accessions are genotyped, using its `GENOTYPE_MAPPING_SOURCE` setting. The response format is unchanged.
+
+To fetch further pages, send the returned `filterCode` as `f` with an empty body, for example `?f=<filterCode>&p=1`. The filter code already includes the restriction, so `genotyped=1` is not needed again.
+
+`POST /api/genesys/overview` accepts the same parameter.
+
+---
+
+## Genotype Records for Known Accessions
+
+**URL:** `/api/internalApi/genotype-records`
+
+**Method:** `POST`
+
+```json
+{
+  "accessions": ["AGG 1 WHEA", "AGG 480 WHEA"]
+}
+```
+
+Send between 1 and 10,000 non-empty strings. A missing, empty, invalid or longer list returns `400` with a `message`.
+
+The response contains every Genolink record for those accessions, whatever its status:
+
+```json
+{
+  "rows": [
+    {
+      "Accession": "AGG 1 WHEA",
+      "Sample": "AGG1WHEA1-B00001-1-01",
+      "Status": "Completed",
+      "ServerUrl": "https://gigwa.example.org"
+    }
+  ]
+}
+```
+
+An accession can have several records. Accessions without a record are left out.

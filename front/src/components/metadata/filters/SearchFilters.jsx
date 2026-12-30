@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { Tab, Tabs, TabList, TabPanel } from "react-tabs";
 import "react-tabs/style/react-tabs.css";
 import LoadingComponent from "../../LoadingComponent";
@@ -8,6 +8,7 @@ import { AiOutlineQuestionCircle } from "react-icons/ai";
 import styles from "./SearchFilters.module.css";
 import store from "../../../redux/store";
 import MetadataFieldsSettings from "../MetadataFieldsSettings";
+import { loadSelectedColumnsFromStorage } from "../MetadataColumns";
 import { germplasmStorageMapping, sampStatMapping } from "./MultiSelectFilter";
 import {
   appSourceUrl,
@@ -54,7 +55,6 @@ import GenotypeIdFilter from "./GenotypeIdFilter";
 import PreferredAliasFilter from "./PreferredAliasFilter";
 import MetadataSearchResultTable from "../MetadataSearchResultTable";
 import DateRangeFilter from "./DateRangeFilter";
-import GenotypeExplorer from "../../genotype/GenotypeExplorer";
 import { genesysApi, genolinkInternalApi } from "../../../pages/Home";
 import {
   defaultInstituteCodes,
@@ -63,6 +63,25 @@ import {
   searchBackgroundImage,
 } from "../../../config/apiConfig";
 import { Autocomplete, TextField, Chip, Box } from "@mui/material";
+
+const GenotypeTabLoadError = () => (
+  <div className={styles.alertBox}>
+    <div role="alert" className={styles.alertMessage}>
+      <strong>Error:</strong> Unable to load the genotype tab.
+      <br />
+      Please check your connection and refresh the page.
+    </div>
+  </div>
+);
+
+const GenotypeExplorer = lazy(() =>
+  import("../../genotype/GenotypeExplorer").catch((error) => {
+    console.error("Failed to load the genotype tab:", error);
+    return { default: GenotypeTabLoadError };
+  }),
+);
+
+const GENOTYPE_TAB_INDEX = 1;
 
 const parseAliasSearchValues = (value = "", mode) => {
   const values = value
@@ -73,7 +92,7 @@ const parseAliasSearchValues = (value = "", mode) => {
   return mode === "contains" ? values.slice(0, 1) : values;
 };
 
-const SearchFilters = ({ initialDataReady }) => {
+const SearchFilters = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [isResetLoading, setIsResetLoading] = useState(false);
   const [filterCode, setFilterCode] = useState(null);
@@ -90,6 +109,8 @@ const SearchFilters = ({ initialDataReady }) => {
   const [isInitialMount, setIsInitialMount] = useState(true);
   const [mappingFailed, setMappingFailed] = useState(false);
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
+  // Once opened, the genotype tab stays mounted and keeps its state.
+  const [genotypeTabOpened, setGenotypeTabOpened] = useState(false);
   const totalAccessions = useSelector(
     (state) => state.passport.totalAccessions,
   );
@@ -287,7 +308,6 @@ const SearchFilters = ({ initialDataReady }) => {
   ]);
 
   useEffect(() => {
-    if (!initialDataReady) return;
     const fetchData = async () => {
       setIsLoading(true);
       try {
@@ -335,9 +355,6 @@ const SearchFilters = ({ initialDataReady }) => {
           baseBody.accessionNumbers =
             accessionNums.length > 0 ? accessionNums : ["__INVALID__"];
         }
-        const preparedBody = genotypeFilterDefault
-          ? await genesysApi.buildGenotypedRequestBody(baseBody)
-          : baseBody;
 
         const [_, { filterCode, body }] = await Promise.all([
           genesysApi.fetchInitialFilterData(
@@ -345,15 +362,18 @@ const SearchFilters = ({ initialDataReady }) => {
             " ",
             false,
             accessionNums,
-            preparedBody,
+            baseBody,
+            genotypeFilterDefault,
           ),
           genesysApi.fetchInitialQueryData(
             dispatch,
             " ",
             false,
             accessionNums,
-            selectedColumnIds,
-            preparedBody,
+            // Redux gets the saved columns only after this first effect runs.
+            loadSelectedColumnsFromStorage(),
+            baseBody,
+            genotypeFilterDefault,
           ),
         ]);
 
@@ -381,7 +401,7 @@ const SearchFilters = ({ initialDataReady }) => {
     };
 
     fetchData();
-  }, [dispatch, initialDataReady]);
+  }, [dispatch]);
   const removeFilter = (filterToRemove) => {
     switch (filterToRemove.type) {
       case "Text":
@@ -840,6 +860,9 @@ const SearchFilters = ({ initialDataReady }) => {
       dispatch(setAvailibilityCheckedBoxes([]));
       dispatch(setCurationTypeCheckedBoxes([]));
       dispatch(setCheckedAccessions({}));
+      // GenotypeExplorer also clears this, but it may not be loaded. A trigger
+      // left on would stop the next reset from being noticed.
+      dispatch(setResetTrigger(false));
     }
   }, [resetTrigger]);
 
@@ -1002,7 +1025,13 @@ const SearchFilters = ({ initialDataReady }) => {
         </p>
       </div>
       <div>
-        <Tabs defaultIndex={0} forceRenderTabPanel={true}>
+        <Tabs
+          defaultIndex={0}
+          forceRenderTabPanel={true}
+          onSelect={(index) => {
+            if (index === GENOTYPE_TAB_INDEX) setGenotypeTabOpened(true);
+          }}
+        >
           <TabList>
             <Tab>Passport Data</Tab>
             <Tab>Genotype Data</Tab>
@@ -1646,7 +1675,11 @@ const SearchFilters = ({ initialDataReady }) => {
           </TabPanel>
           <TabPanel>
             <div className={styles.genotypeResultContainer}>
-              <GenotypeExplorer />
+              {genotypeTabOpened && (
+                <Suspense fallback={<LoadingComponent />}>
+                  <GenotypeExplorer />
+                </Suspense>
+              )}
             </div>
           </TabPanel>
         </Tabs>

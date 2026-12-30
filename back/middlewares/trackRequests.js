@@ -1,4 +1,5 @@
 const logger = require("./logger");
+const redactUrlSecrets = require("../utils/redactUrlSecrets");
 const {
   getOrCreateVisitor,
   getRequestTrafficMetadata,
@@ -124,7 +125,7 @@ const trackRequests = (req, res, next) => {
         timestamp: getMelbourneTimestamp(),
         method: req.method,
         path,
-        originalUrl: req.originalUrl,
+        originalUrl: redactUrlSecrets(req.originalUrl),
         statusCode: res.statusCode,
         responseTimeMs: durationMs,
         category,
