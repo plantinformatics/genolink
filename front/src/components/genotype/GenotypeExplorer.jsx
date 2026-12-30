@@ -11,7 +11,6 @@ import axios from "axios";
 import {
   setPlatform,
   setResetTrigger,
-  setWildSearchValue,
 } from "../../redux/passport/passportActions";
 import * as genotypeActions from "../../redux/genotype/genotypeActions";
 import GenotypeSearchResultsTable from "./GenotypeSearchResultsTable";
@@ -30,7 +29,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 
 import GenolinkGigwaApi from "../../api/GenolinkGigwaApi";
 import GenolinkGerminateApi from "../../api/GenolinkGerminateApi";
-import { genesysApi } from "../../pages/Home";
+import { genesysApi } from "../../api/clients";
 import { platforms, REQUIRE_GIGWA_CREDENTIALS } from "../../config/apiConfig";
 import styles from "./GenotypeExplorer.module.css";
 import SampleSourceTable from "./SampleSourceTable";
@@ -1021,7 +1020,6 @@ const GenotypeExplorer = () => {
     setPosEnd("");
     setExportServer("");
     dispatch(genotypeActions.resetGenotype());
-    dispatch(setWildSearchValue(""));
     setSearchType("");
     setSelectedGigwaServers([]);
     genolinkGigwaApisRef.current = {};

@@ -1,45 +1,20 @@
 import BaseApi from "./BaseApi";
-import {
-  defaultInstituteCodes,
-  genotypeMappingSource,
-} from "../config/apiConfig";
+import { genotypeMappingSource } from "../config/apiConfig";
 import { BASE_PATH } from "../config/basePath";
-import { genolinkInternalApi } from "../pages/Home";
+import { genolinkInternalApi } from "./clients";
 import country2Region from "shared-data/Country2Region.json";
 import { normaliseGigwaBaseUrl } from "../utils/gigwaServerUrl";
-import { PASSPORT_PAGE_SIZE } from "../config/paging";
 import GenotypeRecordStore from "./GenotypeRecordStore";
 
-import {
-  setInstituteCheckedBoxes,
-  setActiveFilters,
-  setSearchResults,
-  setInstituteCode,
-  setCropList,
-  setGenusList,
-  setGenusSpeciesList,
-  setSpeciesList,
-  setOriginOfMaterialList,
-  setHistoricalAccessionsList,
-  setDonorCodeList,
-  setSampStatList,
-  setGermplasmStorageList,
-  setAvailibilityList,
-  setCurationTypeList,
-  setTotalAccessions,
-  setTotalPreGenotypedAccessions,
-  setPassportCurrentPage,
-  setResetTrigger,
-  setPreferredAliases,
-} from "../redux/passport/passportActions";
-import { buildGenesysSelect } from "../components/metadata/MetadataColumns";
-import { germplasmStorageMapping } from "../components/metadata/filters/MultiSelectFilter";
+import { germplasmStorageMapping } from "../features/passport/codes";
 
-const GENESYS_API_BASE = `${BASE_PATH}/api/genesys`;
+export const GENESYS_API_BASE = `${BASE_PATH}/api/genesys`;
 
 // Asks the server to restrict the result to genotyped accessions. Pages after
 // the first use the returned filterCode and do not repeat it.
-const genotypedParam = (hasGenotype) => (hasGenotype ? "&genotyped=1" : "");
+export const genotypedParam = (hasGenotype) => (hasGenotype ? "&genotyped=1" : "");
+
+const GENESYS_GENOTYPE_ID_BATCH_SIZE = 500;
 
 class GenesysApi extends BaseApi {
   constructor() {
@@ -48,6 +23,18 @@ class GenesysApi extends BaseApi {
     this.genotypeRecords = new GenotypeRecordStore(
       (accessions) => genolinkInternalApi.fetchGenotypeRecords(accessions),
       (rows) => this.addServerUrlsFromRows(rows),
+    );
+    // Genotype IDs held by Genesys itself, kept the same way.
+    this.genesysGenotypeRecords = new GenotypeRecordStore(
+      async (accessions) => {
+        const { Samples } = (await this.genotypeInfo(accessions)) ?? {};
+        return (Array.isArray(Samples) ? Samples : []).map((sample) => ({
+          ...sample,
+          Status: "Completed",
+        }));
+      },
+      undefined,
+      GENESYS_GENOTYPE_ID_BATCH_SIZE,
     );
   }
 
@@ -70,55 +57,6 @@ class GenesysApi extends BaseApi {
     });
 
     return Array.from(selectedServerUrls);
-  }
-
-  async getDonorInstituteFullName(donorList) {
-    if (!donorList || donorList.length === 0) {
-      return;
-    }
-
-    const endpoint = `${GENESYS_API_BASE}/wiews/decode`;
-    const instituteFullNames = await this.post(endpoint, donorList);
-    return instituteFullNames;
-  }
-
-  async getGenesysSubsets(body) {
-    const endpoint = `${GENESYS_API_BASE}/subset/filter`;
-    const limit = 200;
-    const allSubsets = [];
-
-    const fetchPage = async (page) => {
-      const query = `${endpoint}?l=${limit}&p=${page}`;
-
-      const response = await this.post(query, body);
-
-      const subsets = response.content.map((subset) => ({
-        title: subset.title,
-        uuid: subset.uuid,
-      }));
-
-      return {
-        subsets,
-        totalPages: response.totalPages,
-      };
-    };
-
-    const firstResponse = await fetchPage(0);
-    allSubsets.push(...firstResponse.subsets);
-    const totalPages = firstResponse.totalPages;
-
-    const pagesToFetch = [];
-    for (let page = 1; page < totalPages; page++) {
-      pagesToFetch.push(fetchPage(page));
-    }
-
-    const allPageResults = await Promise.all(pagesToFetch);
-
-    allPageResults.forEach((pageResult) =>
-      allSubsets.push(...pageResult.subsets),
-    );
-
-    return allSubsets;
   }
 
   async genotypeInfo(accessionNumbers) {
@@ -159,208 +97,6 @@ class GenesysApi extends BaseApi {
     this.genotypeRecords.notify();
 
     return genotypeInfo;
-  }
-
-  async fetchInitialFilterData(
-    dispatch,
-    userInput = " ",
-    isReset = false,
-    accessionNumbers = [],
-    preparedBody = null,
-    hasGenotype = false,
-  ) {
-    try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const filterMode = urlParams.get("filterMode");
-      const genotypeIds = urlParams.get("genotypeIds");
-      const preferredAliases = urlParams.get("preferredAliases");
-
-      let body;
-      if (!isReset && !filterMode && !genotypeIds && !preferredAliases) {
-        body = {
-          _text: userInput,
-          institute: {
-            code: [...defaultInstituteCodes],
-          },
-        };
-        dispatch(setInstituteCheckedBoxes([...defaultInstituteCodes]));
-        dispatch(
-          setActiveFilters([
-            { type: "Institute Code", value: [...defaultInstituteCodes] },
-            { type: "Historical Accessions", value: "No" },
-          ]),
-        );
-      } else if (!isReset && filterMode && genotypeIds) {
-        body = {
-          _text: userInput,
-          accessionNumbers:
-            accessionNumbers.length > 0 ? accessionNumbers : ["__INVALID__"],
-        };
-        dispatch(
-          setActiveFilters([
-            { type: "Genotype Ids", value: genotypeIds.split(",") },
-            { type: "Historical Accessions", value: "No" },
-          ]),
-        );
-      } else if (!isReset && filterMode && preferredAliases) {
-        const aliases = preferredAliases.split(",");
-        body = {
-          _text: userInput,
-          accessionNumbers:
-            accessionNumbers.length > 0 ? accessionNumbers : ["__INVALID__"],
-        };
-        dispatch(setPreferredAliases(aliases));
-        dispatch(
-          setActiveFilters([
-            {
-              type: "Preferred Aliases",
-              value: aliases,
-              accessionNumbers,
-            },
-            { type: "Historical Accessions", value: "No" },
-          ]),
-        );
-      } else {
-        body = {
-          _text: userInput,
-        };
-      }
-
-      if (preparedBody) {
-        body = preparedBody;
-      }
-
-      const limit = 100;
-      const endpoint =
-        `${GENESYS_API_BASE}/overview?l=${limit}` + genotypedParam(hasGenotype);
-      const searchData = await this.post(endpoint, body);
-
-      const codes = this.extractSuggestions(searchData, "institute.code");
-      const crops = this.extractSuggestions(searchData, "crop.shortName");
-      const genus = this.extractSuggestions(searchData, "taxonomy.genus");
-      const genusSpecies = this.extractSuggestions(
-        searchData,
-        "taxonomy.genusSpecies",
-      );
-      const species = this.extractSuggestions(searchData, "taxonomy.species");
-      const origins = this.extractSuggestions(
-        searchData,
-        "countryOfOrigin.code3",
-      );
-      const historicalAccessions = this.extractSuggestions(
-        searchData,
-        "historic",
-      );
-      const sampStat = this.extractSuggestions(searchData, "sampStat");
-      const germplasmStorage = this.extractSuggestions(searchData, "storage");
-      const availibility = this.extractSuggestions(searchData, "available");
-      const curationType = this.extractSuggestions(searchData, "curationType");
-      const donorCode = this.extractSuggestions(searchData, "donorCode");
-
-      dispatch(setInstituteCode(codes));
-      dispatch(setCropList(crops));
-      dispatch(setGenusList(genus));
-      dispatch(setGenusSpeciesList(genusSpecies));
-      dispatch(setSpeciesList(species));
-      dispatch(setOriginOfMaterialList(origins));
-      dispatch(setHistoricalAccessionsList(historicalAccessions));
-      dispatch(setDonorCodeList(donorCode));
-      dispatch(setSampStatList(sampStat));
-      dispatch(setGermplasmStorageList(germplasmStorage));
-      dispatch(setAvailibilityList(availibility));
-      dispatch(setCurationTypeList(curationType));
-      dispatch(setPassportCurrentPage(0));
-    } catch (error) {
-      console.error("Error fetching initial data:", error);
-      throw error;
-    }
-  }
-
-  async fetchInitialQueryData(
-    dispatch,
-    userInput = " ",
-    isReset = false,
-    accessionNumbers = [],
-    selectedColumnIds = null,
-    preparedBody = null,
-    hasGenotype = false,
-  ) {
-    try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const filterMode = urlParams.get("filterMode");
-      const genotypeIds = urlParams.get("genotypeIds");
-      const preferredAliases = urlParams.get("preferredAliases");
-
-      let body;
-      if (!isReset && !filterMode && !genotypeIds && !preferredAliases) {
-        body = {
-          _text: userInput,
-          institute: {
-            code: [...defaultInstituteCodes],
-          },
-        };
-        dispatch(setInstituteCheckedBoxes([...defaultInstituteCodes]));
-        dispatch(
-          setActiveFilters([
-            { type: "Institute Code", value: [...defaultInstituteCodes] },
-            { type: "Historical Accessions", value: "No" },
-          ]),
-        );
-      } else if (!isReset && filterMode && genotypeIds) {
-        body = {
-          _text: userInput,
-          accessionNumbers:
-            accessionNumbers.length > 0 ? accessionNumbers : ["__INVALID__"],
-        };
-        dispatch(
-          setActiveFilters([
-            { type: "Genotype Ids", value: genotypeIds.split(",") },
-            { type: "Historical Accessions", value: "No" },
-          ]),
-        );
-      } else if (!isReset && filterMode && preferredAliases) {
-        const aliases = preferredAliases.split(",");
-        body = {
-          _text: userInput,
-          accessionNumbers:
-            accessionNumbers.length > 0 ? accessionNumbers : ["__INVALID__"],
-        };
-        dispatch(setPreferredAliases(aliases));
-        dispatch(
-          setActiveFilters([
-            {
-              type: "Preferred Aliases",
-              value: aliases,
-              accessionNumbers,
-            },
-            { type: "Historical Accessions", value: "No" },
-          ]),
-        );
-      } else {
-        body = {
-          _text: userInput,
-        };
-      }
-
-      if (preparedBody) {
-        body = preparedBody;
-      }
-
-      const select = buildGenesysSelect(selectedColumnIds);
-      const endpoint =
-        `${GENESYS_API_BASE}/accession/query` +
-        `?p=0&l=${PASSPORT_PAGE_SIZE}&select=${encodeURIComponent(select)}` +
-        genotypedParam(hasGenotype);
-      const searchData = await this.post(endpoint, body);
-
-      dispatch(setSearchResults(searchData.content));
-      dispatch(setTotalAccessions(searchData.totalElements));
-      dispatch(setPassportCurrentPage(0));
-      return { filterCode: searchData.filterCode, body };
-    } catch (error) {
-      console.error("Error fetching initial data:", error);
-      throw error;
-    }
   }
 
   normaliseServerUrl(serverUrl) {
@@ -423,258 +159,6 @@ class GenesysApi extends BaseApi {
         targetMap.set(normalised, cleaned);
       }
     });
-  }
-
-  async applyFilter(
-    filterData,
-    dispatch,
-    hasGenotype,
-    selectedColumnIds = null,
-  ) {
-    try {
-      const select = buildGenesysSelect(selectedColumnIds);
-      const endpointQuery =
-        `${GENESYS_API_BASE}/accession/query` +
-        `?p=0&l=${PASSPORT_PAGE_SIZE}&select=${encodeURIComponent(select)}` +
-        genotypedParam(hasGenotype);
-      const limit = 100;
-      const endpointOverview =
-        `${GENESYS_API_BASE}/overview?l=${limit}` + genotypedParam(hasGenotype);
-
-      if (hasGenotype) {
-        const [queryData, filterDataResponse] = await Promise.all([
-          this.post(endpointQuery, filterData),
-          this.post(endpointOverview, filterData),
-        ]);
-
-        dispatch(setSearchResults(queryData.content));
-        dispatch(setTotalAccessions(queryData.totalElements));
-        dispatch(setTotalPreGenotypedAccessions(queryData.totalElements));
-
-        dispatch(
-          setInstituteCode(
-            this.extractSuggestions(filterDataResponse, "institute.code"),
-          ),
-        );
-        dispatch(
-          setCropList(
-            this.extractSuggestions(filterDataResponse, "crop.shortName"),
-          ),
-        );
-        dispatch(
-          setGenusList(
-            this.extractSuggestions(filterDataResponse, "taxonomy.genus"),
-          ),
-        );
-        dispatch(
-          setGenusSpeciesList(
-            this.extractSuggestions(
-              filterDataResponse,
-              "taxonomy.genusSpecies",
-            ),
-          ),
-        );
-        dispatch(
-          setSpeciesList(
-            this.extractSuggestions(filterDataResponse, "taxonomy.species"),
-          ),
-        );
-        dispatch(
-          setOriginOfMaterialList(
-            this.extractSuggestions(
-              filterDataResponse,
-              "countryOfOrigin.code3",
-            ),
-          ),
-        );
-        dispatch(
-          setHistoricalAccessionsList(
-            this.extractSuggestions(filterDataResponse, "historic"),
-          ),
-        );
-        dispatch(
-          setDonorCodeList(
-            this.extractSuggestions(filterDataResponse, "donorCode"),
-          ),
-        );
-        dispatch(
-          setSampStatList(
-            this.extractSuggestions(filterDataResponse, "sampStat"),
-          ),
-        );
-        dispatch(
-          setGermplasmStorageList(
-            this.extractSuggestions(filterDataResponse, "storage"),
-          ),
-        );
-        dispatch(
-          setAvailibilityList(
-            this.extractSuggestions(filterDataResponse, "available"),
-          ),
-        );
-        dispatch(
-          setCurationTypeList(
-            this.extractSuggestions(filterDataResponse, "curationType"),
-          ),
-        );
-
-        dispatch(setPassportCurrentPage(0));
-
-        return queryData.filterCode;
-      } else {
-        const [queryData, filterDataResponse] = await Promise.all([
-          this.post(endpointQuery, filterData),
-          this.post(endpointOverview, filterData),
-        ]);
-
-        dispatch(setSearchResults(queryData.content));
-        dispatch(setTotalAccessions(queryData.totalElements));
-        dispatch(
-          setInstituteCode(
-            this.extractSuggestions(filterDataResponse, "institute.code"),
-          ),
-        );
-        dispatch(
-          setCropList(
-            this.extractSuggestions(filterDataResponse, "crop.shortName"),
-          ),
-        );
-        dispatch(
-          setGenusList(
-            this.extractSuggestions(filterDataResponse, "taxonomy.genus"),
-          ),
-        );
-        dispatch(
-          setGenusSpeciesList(
-            this.extractSuggestions(
-              filterDataResponse,
-              "taxonomy.genusSpecies",
-            ),
-          ),
-        );
-        dispatch(
-          setSpeciesList(
-            this.extractSuggestions(filterDataResponse, "taxonomy.species"),
-          ),
-        );
-        dispatch(
-          setOriginOfMaterialList(
-            this.extractSuggestions(
-              filterDataResponse,
-              "countryOfOrigin.code3",
-            ),
-          ),
-        );
-        dispatch(
-          setHistoricalAccessionsList(
-            this.extractSuggestions(filterDataResponse, "historic"),
-          ),
-        );
-        dispatch(
-          setDonorCodeList(
-            this.extractSuggestions(filterDataResponse, "donorCode"),
-          ),
-        );
-        dispatch(
-          setSampStatList(
-            this.extractSuggestions(filterDataResponse, "sampStat"),
-          ),
-        );
-        dispatch(
-          setGermplasmStorageList(
-            this.extractSuggestions(filterDataResponse, "storage"),
-          ),
-        );
-        dispatch(
-          setCurationTypeList(
-            this.extractSuggestions(filterDataResponse, "curationType"),
-          ),
-        );
-        dispatch(setPassportCurrentPage(0));
-
-        return queryData.filterCode;
-      }
-    } catch (error) {
-      console.error("Error applying filter:", error);
-      throw error;
-    }
-  }
-
-  async resetFilter(
-    dispatch,
-    hasGenotype = false,
-    instituteCodes = null,
-  ) {
-    try {
-      const baseBody = {
-        _text: " ",
-        ...(instituteCodes?.length
-          ? { institute: { code: [...instituteCodes] } }
-          : {}),
-      };
-      const [, { filterCode }] = await Promise.all([
-        this.fetchInitialFilterData(dispatch, " ", true, [], baseBody, hasGenotype),
-        this.fetchInitialQueryData(
-          dispatch,
-          " ",
-          true,
-          [],
-          null,
-          baseBody,
-          hasGenotype,
-        ),
-      ]);
-      dispatch(setResetTrigger(true));
-      return filterCode;
-    } catch (error) {
-      console.error("Error resetting filter:", error);
-      throw error;
-    }
-  }
-
-  extractSuggestions(data, field) {
-    const container = field === "donorCode" ? data.overview : data.suggestions;
-
-    const terms = container?.[field]?.terms || [];
-
-    return terms
-      .map((item) => [item.term, item.count])
-      .filter((entry, index, arr) => {
-        const [term] = entry;
-        return arr.findIndex(([t]) => t === term) === index;
-      });
-  }
-
-  async fetchMoreResults({
-    filterCode,
-    passportCurrentPage,
-    dispatch,
-    searchResults,
-    selectedColumnIds = null,
-  }) {
-    try {
-      const select = buildGenesysSelect(selectedColumnIds);
-
-      const endpoint = filterCode
-        ? `${GENESYS_API_BASE}/accession/query?f=${filterCode}&p=${
-            passportCurrentPage + 1
-          }&l=${PASSPORT_PAGE_SIZE}&select=${encodeURIComponent(select)}`
-        : `${GENESYS_API_BASE}/accession/query?p=${
-            passportCurrentPage + 1
-          }&l=${PASSPORT_PAGE_SIZE}&select=${encodeURIComponent(select)}`;
-
-      const response = await this.post(endpoint, {});
-      dispatch((thunkDispatch, getState) => {
-        // A new search may have replaced the rows this page belongs to.
-        if (getState().passport.searchResults !== searchResults) return;
-
-        thunkDispatch(setSearchResults([...searchResults, ...response.content]));
-        thunkDispatch(setPassportCurrentPage(passportCurrentPage + 1));
-      });
-    } catch (error) {
-      console.error("Error fetching more data:", error);
-      throw error;
-    }
   }
 
   async fetchGenesysGenotypeIdMapByAccessions(accessions = []) {

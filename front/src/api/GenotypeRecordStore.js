@@ -16,8 +16,14 @@ class GenotypeRecordStore {
   /**
    * @param fetchRecords (accessions) => Promise<rows>
    * @param onRows called with every batch of rows before subscribers are told
+   * @param batchSize most accessions one request may name
    */
-  constructor(fetchRecords, onRows = () => {}) {
+  constructor(
+    fetchRecords,
+    onRows = () => {},
+    batchSize = GENOTYPE_RECORDS_BATCH_SIZE,
+  ) {
+    this.batchSize = batchSize;
     this.fetchRecords = fetchRecords;
     this.onRows = onRows;
     this.rowsByAccession = new Map();
@@ -81,8 +87,8 @@ class GenotypeRecordStore {
     );
 
     const batches = [];
-    for (let i = 0; i < missing.length; i += GENOTYPE_RECORDS_BATCH_SIZE) {
-      batches.push(missing.slice(i, i + GENOTYPE_RECORDS_BATCH_SIZE));
+    for (let i = 0; i < missing.length; i += this.batchSize) {
+      batches.push(missing.slice(i, i + this.batchSize));
     }
 
     const loadInTurn = async () => {

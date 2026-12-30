@@ -1,41 +1,42 @@
 .resultsTableContainer {
   width: 100%;
-  background-color: #eff2f3;
+  background-color: var(--background);
 }
 
 .table {
   width: 100%;
   margin-bottom: 1rem;
-  color: #212529;
+  color: var(--foreground);
   border-collapse: collapse;
-  background: #fff;
+  background: var(--background);
 }
 
 .table th,
 .table td {
   padding: 0.65rem 0.75rem;
   vertical-align: top;
-  border-top: 1px solid #dee2e6;
+  border-top: 1px solid var(--border);
 }
 
 .tableBordered {
-  border: 1px solid #dee2e6;
+  border: 1px solid var(--border);
 }
 
 .tableBordered th,
 .tableBordered td {
-  border: 1px solid #dee2e6;
+  border: 1px solid var(--border);
 }
 
 .tableStriped tbody tr:nth-of-type(odd) {
-  background-color: rgba(0, 0, 0, 0.075);
+  background-color: transparent;
 }
 
 .tableWrapper {
   display: inline-block;
   overflow-x: auto;
   overflow-y: auto;
-  max-height: 70vh;
+  /* Leaves room for the page buttons and export bar below the table. */
+  max-height: max(320px, calc(100dvh - 376px));
   width: 100%;
   position: relative;
 }
@@ -76,12 +77,11 @@
 }
 
 .table thead th {
-  font-family: Roboto, sans-serif;
   position: sticky;
   top: -1px;
-  background-color: lightblue;
+  background-color: var(--background);
   background-clip: border-box;
-  box-shadow: 0 -2px 0 lightblue;
+  box-shadow: 0 1px 0 var(--border);
   z-index: 10;
 }
 
@@ -94,42 +94,40 @@
 .btn {
   display: inline-block;
   font-weight: 400;
-  color: #212529;
+  color: var(--foreground);
   text-align: center;
   vertical-align: middle;
   user-select: none;
-  background-color: #e2e6ea;
-  border: 1px solid #dae0e5;
+  background-color: var(--muted);
+  border: 1px solid var(--input);
   padding: 0.375rem 0.75rem;
   font-size: 1rem;
   line-height: 1.5;
   border-radius: 0.25rem;
-  transition: color 0.15s ease-in-out, background-color 0.15s ease-in-out,
-    border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
 }
 
 .btnPrimary {
-  color: #fff;
-  background-color: #0056b3;
-  border-color: #0056b3;
+  color: var(--primary-foreground);
+  background-color: var(--primary);
+  border-color: var(--primary);
 }
 
 .btnPrimary:hover {
-  color: #fff;
-  background-color: #0b5ed7;
-  border-color: #0a58ca;
+  color: var(--primary-foreground);
+  background-color: var(--primary-hover);
+  border-color: var(--primary-hover);
 }
 
 .btnPrimaryActive {
-  color: #fff;
-  background-color: #004080;
-  border-color: #043f81;
+  color: var(--primary-foreground);
+  background-color: var(--primary-hover);
+  border-color: var(--primary-hover);
 }
 
 .btnPrimaryDisabled {
-  background-color: #62a7f1;
-  border-color: #90caff;
-  color: #f8f9fa;
+  background-color: var(--muted);
+  border-color: var(--border);
+  color: var(--muted-foreground);
   cursor: not-allowed;
   opacity: 0.65;
 }
@@ -138,5 +136,40 @@
   display: inline-flex;
   max-width: 100%;
   flex-wrap: wrap;
-  background-color: #eff2f3;
+  background-color: var(--background);
+}
+
+.resultsTableContainer {
+  font-size: 13px;
+}
+
+.table thead th {
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+
+.btn {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  color: var(--foreground);
+  background-color: var(--background);
+  font-size: 13.5px;
+}
+
+.btn:hover:not(:disabled) {
+  background-color: var(--muted);
+}
+
+.btn.btnPrimaryActive {
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+  background-color: var(--primary);
+}
+
+.dFlex {
+  gap: 4px;
+  padding: 10px;
 }

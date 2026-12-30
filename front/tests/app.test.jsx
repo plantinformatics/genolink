@@ -32,9 +32,8 @@ const start = (search = "", overrides = {}) => {
   localStorage.clear();
   const testingLibrary = require("@testing-library/react");
   ({ act, cleanup, fireEvent, screen, waitFor } = testingLibrary);
-  const { Provider } = require("react-redux");
-  const { default: Home } = require("../src/pages/Home");
-  const BaseApi = require("../src/api/BaseApi").default;
+  const axios = require("axios").default ?? require("axios");
+  const { App } = require("../src/app/App");
   const store = require("../src/redux/store").default;
   const requests = [];
 
@@ -47,7 +46,17 @@ const start = (search = "", overrides = {}) => {
         filterCode: "code",
       };
     },
-    "/overview": () => ({ suggestions: {}, overview: {} }),
+    "/overview": () => ({
+      suggestions: {
+        "crop.shortName": {
+          terms: [
+            { term: "wheat", count: 120 },
+            { term: "barley", count: 7 },
+          ],
+        },
+      },
+      overview: {},
+    }),
     "/subset/filter": () => ({ content: [], totalPages: 1 }),
     "/genotype-ids": () => ({ Samples: [] }),
     "/genotype-records": (_, body) => recordsFor(body.accessions),
@@ -65,19 +74,14 @@ const start = (search = "", overrides = {}) => {
     ...overrides,
   };
 
-  const post = async function (endpoint, body) {
+  jest.spyOn(axios, "post").mockImplementation(async (endpoint, body) => {
     const url = new URL(endpoint, "http://localhost");
     requests.push({ path: url.pathname, params: url.searchParams, body });
     const key = Object.keys(replies).find((k) => url.pathname.endsWith(k));
-    return key ? replies[key](url.searchParams, body) : {};
-  };
-  jest.spyOn(BaseApi.prototype, "post").mockImplementation(post);
+    return { data: key ? await replies[key](url.searchParams, body) : {} };
+  });
 
-  testingLibrary.render(
-    <Provider store={store}>
-      <Home />
-    </Provider>,
-  );
+  testingLibrary.render(<App />);
   const sent = (suffix) => requests.filter((r) => r.path.endsWith(suffix));
   return { sent, store };
 };
@@ -112,55 +116,130 @@ test("rows appear before genotype records, which then fill in", async () => {
   expect(tableRow("AGG 2 WHEA").textContent).toContain("TBC");
 });
 
-test("More Results adds the next rows, fetches only their records, and ends", async () => {
+const tick = (accession) =>
+  fireEvent.click(screen.getByRole("checkbox", { name: `Select ${accession}` }));
+const selectionBar = () =>
+  screen.getByRole("region", { name: "Selection" }).textContent;
+const button = (name) => screen.findByRole("button", { name });
+
+test("Load more adds the next rows, fetches only their records, and ends", async () => {
   const { sent } = start();
 
-  fireEvent.click(await screen.findByText("More Results (2)"));
-  fireEvent.click(await screen.findByText("More Results (1)"));
+  fireEvent.click(await button("Load more"));
+  await screen.findByRole("link", { name: "AGG 100 WHEA" });
+  fireEvent.click(await button("Load more"));
   await screen.findByRole("link", { name: "AGG 120 WHEA" });
 
-  expect(screen.queryByText(/More Results/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   expect(screen.getAllByRole("link", { name: /^AGG/ })).toHaveLength(120);
   await waitFor(() =>
     expect(
       sent("/genotype-records").map((r) => r.body.accessions.length),
     ).toEqual([50, 50, 20]),
   );
+  // Later pages name the first page's search instead of repeating it.
+  const pages = sent("/accession/query");
+  expect(pages.map((r) => r.params.get("f"))).toEqual([null, "code", "code"]);
+  expect(pages[1].body).toEqual({});
 });
 
-test("More Results after Reset stays inside the reset search", async () => {
+test("ticking a filter searches at once, and going back needs no request", async () => {
   const { sent } = start();
   await screen.findByRole("link", { name: "AGG 1 WHEA" });
 
-  fireEvent.click(screen.getByText("Reset Filter"));
+  fireEvent.click(screen.getByRole("checkbox", { name: /^wheat/ }));
   await waitFor(() => expect(sent("/accession/query")).toHaveLength(2));
-  fireEvent.click(await screen.findByText("More Results (2)"));
+  [...sent("/accession/query"), ...sent("/overview")]
+    .filter(({ body }) => body.crop)
+    .forEach(({ body }) => expect(body.crop).toEqual(["wheat"]));
+  expect(window.location.search).toBe("?crop=wheat");
 
-  await waitFor(() => expect(sent("/accession/query")).toHaveLength(3));
-  expect(sent("/accession/query")[2].params.get("f")).toBe("code");
+  await waitFor(() =>
+    expect(
+      screen.getByRole("region", { name: "Accession results" }).ariaBusy ??
+        screen
+          .getByRole("region", { name: "Accession results" })
+          .getAttribute("aria-busy"),
+    ).toBe("false"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Remove Crop.* filter/ }));
+  await waitFor(() => expect(window.location.search).toBe(""));
+  expect(sent("/accession/query")).toHaveLength(2);
+  expect(sent("/overview")).toHaveLength(2);
 });
 
-test("every Reset clears ticked rows, before the genotype tab is ever opened", async () => {
-  const { sent, store } = start();
+test("the genotype filter is sent with the rows and the counts", async () => {
+  const { sent } = start();
+  await screen.findByRole("link", { name: "AGG 1 WHEA" });
 
-  for (let reset = 1; reset <= 2; reset++) {
-    await screen.findByRole("link", { name: "AGG 1 WHEA" });
-    fireEvent.click(
-      tableRow("AGG 1 WHEA").querySelector("input[type=checkbox]"),
-    );
-    await waitFor(() =>
-      expect(store.getState().passport.checkedAccessions).toEqual({
-        "AGG 1 WHEA": true,
-      }),
-    );
-    fireEvent.click(screen.getByText("Reset Filter"));
-    await waitFor(() =>
-      expect(sent("/accession/query")).toHaveLength(1 + reset),
-    );
-    await waitFor(() =>
-      expect(store.getState().passport.checkedAccessions).toEqual({}),
-    );
-  }
+  fireEvent.click(screen.getByRole("checkbox", { name: "Has genotype data" }));
+
+  await waitFor(() => expect(sent("/overview")).toHaveLength(2));
+  ["/accession/query", "/overview"].forEach((path) =>
+    expect(sent(path).map((r) => r.params.get("genotyped"))).toEqual([
+      null,
+      "1",
+    ]),
+  );
+});
+
+test("the selection survives a filter change and can be cleared and restored", async () => {
+  const { store } = start();
+  await screen.findByRole("link", { name: "AGG 1 WHEA" });
+  tick("AGG 1 WHEA");
+  tick("AGG 3 WHEA");
+
+  fireEvent.click(screen.getByRole("checkbox", { name: /^wheat/ }));
+  await waitFor(() => expect(window.location.search).toBe("?crop=wheat"));
+  expect(selectionBar()).toContain("2 of 1,000 selected");
+  expect(store.getState().passport.checkedAccessions).toEqual({
+    "AGG 1 WHEA": true,
+    "AGG 3 WHEA": true,
+  });
+
+  fireEvent.click(await button("Clear selection"));
+  expect(store.getState().passport.checkedAccessions).toEqual({});
+  fireEvent.click(await button("Undo"));
+  await waitFor(() => expect(selectionBar()).toContain("2 of 1,000 selected"));
+});
+
+test("Select all matching includes rows that are not loaded yet", async () => {
+  const { sent } = start();
+  fireEvent.click(await button("Select all 120 matching"));
+
+  await waitFor(() =>
+    expect(selectionBar()).toContain("120 of 1,000 selected"),
+  );
+  expect(sent("/accession/query")).toHaveLength(2);
+});
+
+test("a search too large for one genotype lookup cannot be selected whole", async () => {
+  start("", {
+    "/accession/query": () => ({
+      content: rows.slice(0, 50),
+      totalElements: 1001,
+      filterCode: "code",
+    }),
+  });
+  await screen.findByText("Narrow to 1,000 to select all");
+  expect(screen.queryByRole("button", { name: /matching/ })).toBeNull();
+});
+
+test("a pasted accession list searches exactly those accessions", async () => {
+  const { sent } = start("?crop=wheat");
+  await screen.findByRole("link", { name: "AGG 1 WHEA" });
+  fireEvent.click(await button("Paste a list"));
+  fireEvent.change(screen.getByRole("textbox", { name: "List" }), {
+    target: { value: "agg 1 whea, AGG 2 WHEA" },
+  });
+  fireEvent.click(await button("Search 2 items"));
+
+  await waitFor(() => expect(sent("/accession/query")).toHaveLength(2));
+  expect(sent("/accession/query")[1].body).toEqual({
+    _text: " ",
+    accessionNumbers: ["AGG 1 WHEA", "AGG 2 WHEA"],
+    historic: false,
+  });
 });
 
 test.each([
@@ -170,19 +249,40 @@ test.each([
   const { sent } = start(search);
   await screen.findByRole("link", { name: "AGG 1 WHEA" });
 
+  expect(sent("/accession/query")).toHaveLength(1);
   [...sent("/accession/query"), ...sent("/overview")].forEach(({ body }) =>
-    expect(body).toEqual({ _text: " ", accessionNumbers: [accession] }),
+    expect(body).toEqual({
+      _text: " ",
+      accessionNumbers: [accession],
+      historic: false,
+    }),
   );
+});
+
+test("a failed search offers another try", async () => {
+  let failing = true;
+  start("", {
+    "/accession/query": () => {
+      if (failing) throw new Error("offline");
+      return { content: rows.slice(0, 1), totalElements: 1, filterCode: "c" };
+    },
+  });
+  const retry = await screen.findByRole(
+    "button",
+    { name: "Try again" },
+    { timeout: 4000 },
+  );
+  failing = false;
+  fireEvent.click(retry);
+  await screen.findByRole("link", { name: "AGG 1 WHEA" });
 });
 
 describe("genotype tab", () => {
   const openWithFirstRowTicked = async (overrides) => {
     const app = start("", overrides);
     await screen.findByRole("link", { name: "AGG 1 WHEA" });
-    fireEvent.click(
-      tableRow("AGG 1 WHEA").querySelector("input[type=checkbox]"),
-    );
-    fireEvent.click(screen.getByRole("tab", { name: "Genotype Data" }));
+    tick("AGG 1 WHEA");
+    fireEvent.click(await button("Get genotype data"));
     await screen.findByText("Lookup Data");
     return app;
   };
@@ -215,14 +315,33 @@ describe("genotype tab", () => {
     expect(alert).not.toHaveBeenCalledWith("No valid Gigwa servers available.");
   });
 
+  test("changing the selection clears the datasets already looked up", async () => {
+    const errors = [];
+    const onError = (event) => errors.push(event.error);
+    window.addEventListener("error", onError);
+    await openWithFirstRowTicked({
+      "/generateGigwaToken": () => ({ gigwaSessionId: "session" }),
+    });
+    await screen.findByText("gigwa.example");
+    fireEvent.click(screen.getByText("Lookup Data"));
+    await screen.findByText("Search Summary");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Passport data" }));
+    fireEvent.click(await button("Clear selection"));
+
+    await waitFor(() => expect(screen.queryByText("Search Summary")).toBeNull());
+    window.removeEventListener("error", onError);
+    expect(errors).toEqual([]);
+  });
+
   test("keeps its state while another tab is shown", async () => {
     await openWithFirstRowTicked();
     const handle = screen.getByRole("separator", { name: /Resize filters/ });
     fireEvent.keyDown(handle, { key: "Home" });
     expect(handle.getAttribute("aria-valuenow")).toBe("260");
 
-    fireEvent.click(screen.getByRole("tab", { name: "Passport Data" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Genotype Data" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Passport data" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Genotype data" }));
 
     expect(
       screen

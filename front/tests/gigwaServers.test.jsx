@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { Provider } from "react-redux";
-import { genesysApi, genolinkInternalApi } from "../src/pages/Home";
+import { genesysApi, genolinkInternalApi } from "../src/api/clients";
 import GenotypeExplorer from "../src/components/genotype/GenotypeExplorer";
 import GenolinkGigwaApi from "../src/api/GenolinkGigwaApi";
 import store from "../src/redux/store";

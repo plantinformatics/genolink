@@ -1,5 +1,3 @@
-import { countRemainingPages } from "../src/config/paging";
-
 const FIELDS = {
   "Accession Number": {
     apiParam: "accessionNumber",
@@ -13,8 +11,7 @@ const FIELDS = {
 const load = (source = "hybrid_internal_first") => {
   jest.resetModules();
   process.env.GENOTYPE_MAPPING_SOURCE = source;
-  const { genesysApi, genolinkInternalApi } = require("../src/pages/Home");
-  const store = require("../src/redux/store").default;
+  const { genesysApi, genolinkInternalApi } = require("../src/api/clients");
   const post = jest.spyOn(genesysApi, "post").mockResolvedValue({
     content: [],
     totalElements: 0,
@@ -24,122 +21,11 @@ const load = (source = "hybrid_internal_first") => {
   const fetchRecords = jest
     .spyOn(genolinkInternalApi, "fetchGenotypeRecords")
     .mockResolvedValue([]);
-  return { genesysApi, store, post, fetchRecords };
+  return { genesysApi, post, fetchRecords };
 };
 
 beforeEach(() => jest.spyOn(console, "error").mockImplementation(() => {}));
 afterEach(() => jest.restoreAllMocks());
-
-const paramsOf = (url) => new URL(url, "http://localhost").searchParams;
-
-test("'check for genotype' sends the caller's body unchanged with genotyped=1", async () => {
-  const { genesysApi, store, post } = load();
-  const body = { _text: "x", accessionNumbers: ["AGG 1 WHEA"] };
-
-  await genesysApi.applyFilter(body, store.dispatch, true);
-
-  expect(post).toHaveBeenCalledTimes(2);
-  post.mock.calls.forEach(([url, sent]) => {
-    expect(paramsOf(url).get("genotyped")).toBe("1");
-    expect(sent).toBe(body);
-  });
-});
-
-test("an ordinary search, initial load and reset do not send genotyped", async () => {
-  const { genesysApi, store, post } = load();
-
-  await genesysApi.applyFilter({}, store.dispatch, false);
-  await genesysApi.fetchInitialQueryData(store.dispatch);
-  await genesysApi.fetchInitialFilterData(store.dispatch);
-  await genesysApi.resetFilter(store.dispatch, false);
-
-  post.mock.calls.forEach(([url]) =>
-    expect(paramsOf(url).has("genotyped")).toBe(false),
-  );
-});
-
-test.each(["initial load", "reset"])(
-  "%s restricts to genotyped accessions when asked",
-  async (kind) => {
-    const { genesysApi, store, post } = load();
-
-    if (kind === "reset") {
-      await genesysApi.resetFilter(store.dispatch, true);
-    } else {
-      const args = [store.dispatch, " ", false, []];
-      await genesysApi.fetchInitialFilterData(...args, {}, true);
-      await genesysApi.fetchInitialQueryData(...args, null, {}, true);
-    }
-
-    expect(post).toHaveBeenCalledTimes(2);
-    post.mock.calls.forEach(([url]) =>
-      expect(paramsOf(url).get("genotyped")).toBe("1"),
-    );
-  },
-);
-
-test.each([0, 1, 49, 50, 51, 500, 501, 1234])(
-  "paging through %i rows loads every row once and then stops",
-  async (total) => {
-    const { genesysApi, store, post } = load();
-    post.mockImplementation(async (url) => {
-      const page = Number(paramsOf(url).get("p"));
-      const size = Number(paramsOf(url).get("l"));
-      return {
-        content: Array.from({ length: total }, (_, i) => i).slice(
-          page * size,
-          (page + 1) * size,
-        ),
-        totalElements: total,
-        filterCode: "code",
-        suggestions: {},
-      };
-    });
-
-    const filterCode = await genesysApi.applyFilter({}, store.dispatch, false);
-    const state = () => store.getState().passport;
-    const remaining = () =>
-      countRemainingPages(state().totalAccessions, state().passportCurrentPage);
-
-    while (remaining() > 0) {
-      const before = remaining();
-      await genesysApi.fetchMoreResults({
-        filterCode,
-        passportCurrentPage: state().passportCurrentPage,
-        dispatch: store.dispatch,
-        searchResults: state().searchResults,
-      });
-      expect(remaining()).toBe(before - 1);
-    }
-
-    expect(state().searchResults).toEqual(
-      Array.from({ length: total }, (_, i) => i),
-    );
-  },
-);
-
-test("a page that arrives after a new search is dropped", async () => {
-  const { genesysApi, store, post } = load();
-  const { setSearchResults } = require("../src/redux/passport/passportActions");
-  const oldRows = [{ accessionNumber: "old" }];
-  const newRows = [{ accessionNumber: "new" }];
-  store.dispatch(setSearchResults(oldRows));
-
-  let respond;
-  post.mockReturnValue(new Promise((resolve) => (respond = resolve)));
-  const loading = genesysApi.fetchMoreResults({
-    filterCode: "old",
-    passportCurrentPage: 0,
-    dispatch: store.dispatch,
-    searchResults: oldRows,
-  });
-  store.dispatch(setSearchResults(newRows));
-  respond({ content: [{ accessionNumber: "old 2" }] });
-  await loading;
-
-  expect(store.getState().passport.searchResults).toBe(newRows);
-  expect(store.getState().passport.passportCurrentPage).toBe(0);
-});
 
 describe("TSV export", () => {
   const accessions = ["AGG 1 WHEA", "AGG 2 WHEA", "AGG 3 WHEA", "X 4"];
