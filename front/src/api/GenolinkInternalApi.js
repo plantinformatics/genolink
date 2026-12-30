@@ -2,20 +2,6 @@ import BaseApi from "./BaseApi";
 import { BASE_PATH } from "../config/basePath";
 
 class GenolinkInternalApi extends BaseApi {
-  constructor() {
-    super();
-  }
-
-  // async getAllAccessions() {
-  //   try {
-  //     const response = await this.get("/api/internalApi/getAllAccessions");
-  //     return response;
-  //   } catch (error) {
-  //     console.error("Error fetching all accessions:", error);
-  //     throw error;
-  //   }
-  // }
-
   async fetchGenotypeRecords(accessions) {
     const { rows } = await this.post(
       `${BASE_PATH}/api/internalApi/genotype-records`,
@@ -24,45 +10,19 @@ class GenolinkInternalApi extends BaseApi {
     return Array.isArray(rows) ? rows : [];
   }
 
+  /** Accession numbers for the given genotype IDs. */
   async genotypeIdMapping(genotypeIds) {
-    try {
-      const response = await this.post(
-        `${BASE_PATH}/api/internalApi/mapGenotypIdToAccession`,
-        {
-          genotypeIds,
-        }
-      );
-      return response;
-    } catch (error) {
-      if (
-        error.response &&
-        error.response.data &&
-        error.response.data.message
-      ) {
-        alert(error.response.data.message);
-      } else {
-        alert("An unexpected error occurred.");
-      }
-      console.error("Error mapping genotypeIds:", error);
-      throw error;
-    }
+    return this.post(`${BASE_PATH}/api/internalApi/mapGenotypIdToAccession`, {
+      genotypeIds,
+    });
   }
 
+  /** Accession numbers for the given preferred aliases. */
   async preferredAliasMapping(preferredAliases) {
-    try {
-      return await this.post(
-        `${BASE_PATH}/api/internalApi/mapPreferredAliasToAccession`,
-        { preferredAliases },
-      );
-    } catch (error) {
-      if (error.response?.data?.message) {
-        alert(error.response.data.message);
-      } else {
-        alert("An unexpected error occurred.");
-      }
-      console.error("Error mapping preferred aliases:", error);
-      throw error;
-    }
+    return this.post(
+      `${BASE_PATH}/api/internalApi/mapPreferredAliasToAccession`,
+      { preferredAliases },
+    );
   }
 
   async fetchDatasetInfoForAccessions(accessions) {

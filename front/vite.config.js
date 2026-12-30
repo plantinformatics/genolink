@@ -35,6 +35,7 @@ export default defineConfig(({ mode }) => {
 
     resolve: {
       alias: {
+        "@": path.resolve(__dirname, "src"),
         "shared-data": SHARED_DATA_DIR,
       },
     },

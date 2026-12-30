@@ -229,13 +229,13 @@ const GenotypeSearchResultsTable = ({ variantPageSize }) => {
                     <td title={variant.variantDbId.split("§")[1]}>
                       {variant.variantDbId.split("§")[1]}
                     </td>
-                    <td style={{ background: "#b4c0e7" }}>
+                    <td style={{ background: "var(--allele-ref)" }}>
                       {variant.referenceBases}
                     </td>
                     <td
                       style={{
-                        background: "#fac9b0",
-                        borderRight: "5px solid white",
+                        background: "var(--allele-alt)",
+                        borderRight: "5px solid var(--background)",
                       }}
                     >
                       {variant.alternateBases[0]}
@@ -264,16 +264,13 @@ const GenotypeSearchResultsTable = ({ variantPageSize }) => {
                         <td
                           key={sample}
                           style={{
-                            background:
-                              genotypeValue === "."
-                                ? "#fff"
-                                : isHet
-                                  ? "#dbedf7"
-                                  : genotypeValue === "1"
-                                    ? "#fac9b0"
-                                    : genotypeValue === "0"
-                                      ? "#b4c0e7"
-                                      : "#fff",
+                            background: isHet
+                              ? "var(--allele-het)"
+                              : genotypeValue === "1"
+                                ? "var(--allele-alt)"
+                                : genotypeValue === "0"
+                                  ? "var(--allele-ref)"
+                                  : undefined,
                           }}
                         >
                           {genotypeValue === "."
